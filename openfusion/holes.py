@@ -219,13 +219,14 @@ def _target(ctx, refs, body, what):
 
 def _cut_once(ctx, b, tools):
     """One boolean cut of `tools` from body b: (the evolved body, not stored yet; solids)."""
-    from .ops import _boolean, _single_solid
+    from .ops import _boolean, _report_boolean, _single_solid
     algo = _boolean("cut", b, tools, ctx.fid)
+    _report_boolean(ctx, "cut", algo)
     shape, nsol = _single_solid(algo.Shape())
     if nsol == 0:
         return None, 0
     inputs = list(b.face_names) + [fn for t in tools for fn in t.face_names]
-    names = propagate_names(algo, inputs, shape, b.frame, b.id)
+    names = propagate_names(algo, inputs, shape, b.frame, b.id, own=len(b.face_names))
     if nsol == 1:
         shape, names = unify_faces(shape, names, b.frame, b.id)
     return b.evolve(shape=shape, face_names=names, touched_by=ctx.fid), nsol

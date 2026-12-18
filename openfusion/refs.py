@@ -31,6 +31,24 @@ class RefError(Exception):
     """A name could not be resolved and no fallback applies."""
 
 
+def _leveled(fr: Frame, toward: str) -> Frame:
+    sign = -1.0 if toward.startswith("-") else 1.0
+    order = "XYZ"
+    ax = toward.lstrip("+-")
+    for k in range(3):
+        a = order[(order.index(ax) + k) % 3]
+        w = np.zeros(3)
+        w["XYZ".index(a)] = sign
+        x = w - np.dot(w, fr.z) * fr.z
+        if np.linalg.norm(x) > 1e-6:
+            return Frame.make(fr.origin, x / np.linalg.norm(x), fr.z)
+    return fr
+
+
+def _no_first_piece(name: str) -> str:
+    return re.sub(r"#0(?=$|[|~)])", "", name)
+
+
 def _q(text: str) -> str:
     import json
     return json.dumps(text)
@@ -67,6 +85,10 @@ class Handle:
 
     @property
     def body_id(self) -> str:
+        # a step that changed a body but also made one of its own (an extrude of a profile, a
+        # split's front part): the variable means the body it made
+        if self._index is None and getattr(self._feature, "made_body", False):
+            return self._feature.name
         base = self._body_feature
         if isinstance(base, Handle):
             return base.body_id
@@ -134,38 +156,62 @@ class Ref:
 
 
 class FrameRef(Ref):
-    """Anything that resolves to a Frame. Supports offset/spin/flip modifiers."""
+    """Anything that resolves to a Frame. Supports offset/spin/flip modifiers, applied in the
+    order they are written: a.flipped().offset(z=1) moves 1 along the flipped Z (into the face),
+    a.offset(z=1).flipped() moves 1 out of the face and then turns round."""
 
     def __init__(self):
-        self._ofs = (0.0, 0.0, 0.0)
-        self._spin = 0.0
-        self._flip = False
+        self._mods = ()
+
+    def _with(self, mod):
+        c = _copy.copy(self)
+        mods = getattr(self, "_mods", ())
+        if mod[0] == "o" and mods and mods[-1][0] == "o":           # offsets in a row add up
+            last = mods[-1]
+            mod = ("o", tuple(a + b for a, b in zip(last[1], mod[1])))
+            mods = mods[:-1]
+        elif mod[0] == "s" and mods and mods[-1][0] == "s":
+            mod = ("s", mods[-1][1] + mod[1])
+            mods = mods[:-1]
+        elif mod[0] == "f" and mods and mods[-1][0] == "f":         # two flips cancel
+            c._mods = mods[:-1]
+            return c
+        c._mods = mods + (mod,)
+        return c
 
     def offset(self, x=0.0, y=0.0, z=0.0):
-        c = _copy.copy(self)
-        c._ofs = (self._ofs[0] + x, self._ofs[1] + y, self._ofs[2] + z)
-        return c
+        return self._with(("o", (x, y, z)))
 
     def spin(self, angle):
-        c = _copy.copy(self)
-        c._spin = self._spin + angle
-        return c
+        return self._with(("s", angle))
 
     def flipped(self):
-        c = _copy.copy(self)
-        c._flip = not self._flip
-        return c
+        return self._with(("f", None))
+
+    def level(self, toward="X"):
+        """Keep Z, turn X to point as nearly as it can along the world's X (or "Y", "Z", "-X"...):
+        a predictable way round for anything placed on a slanted or odd face. If Z is along that
+        world axis, X goes along the next one (X -> Y -> Z -> X)."""
+        t = str(toward).upper()
+        if t.lstrip("+-") not in ("X", "Y", "Z"):
+            raise ValueError("level() turns X toward 'X', 'Y' or 'Z' (or '-X'...)")
+        return self._with(("l", t))
 
     def _mods_sig(self):
-        return f"o{sig(self._ofs)}s{sig(self._spin)}f{int(self._flip)}"
+        return "m" + "".join(f"{k}{sig(v) if v is not None else ''};" for k, v in getattr(self, "_mods", ()))
 
     def frame(self, ctx) -> Frame:
         fr = self._base(ctx)
-        fr = fr.offset(*self._ofs)
-        if self._spin:
-            fr = fr.spin(self._spin)
-        if self._flip:
-            fr = fr.flipped()
+        for kind, v in getattr(self, "_mods", ()):
+            if kind == "o":
+                fr = fr.offset(*v)
+            elif kind == "s":
+                if v:
+                    fr = fr.spin(v)
+            elif kind == "l":
+                fr = _leveled(fr, v)
+            else:
+                fr = fr.flipped()
         return fr
 
     def owner(self):
@@ -379,11 +425,11 @@ class FaceAnchorRef(FrameRef):
 MAX_SIMPLE_EDGES = 400        # beyond this (engraved text, imported meshes) a face offers no corners
 
 
-def _neighbour(body: Body, efmap, face, edge) -> str:
+def _neighbour(body: Body, efmap, face, edge, legacy=False) -> str:
     """Name of the face on the other side of one of `face`'s edges."""
     for g in efmap.get(edge, []):
         if not g.IsSame(face):
-            return body.label_of(g) or "?"
+            return (body.legacy_label_of(g) if legacy else body.label_of(g)) or "?"
     return "open"
 
 
@@ -422,7 +468,7 @@ def _unique_names(items: list, frame: Frame) -> list:
     return out
 
 
-def face_points(body: Body, face, frame: Frame) -> dict:
+def face_points(body: Body, face, frame: Frame, legacy: bool = False) -> dict:
     """Named points on a face. On every flat face: its outline's corners, the middles of its
     edges and the centres of its arcs (whatever the outline is made of, notches and cut-outs
     included), and the corners of its non-round openings ("inner"). On any face: the centres
@@ -460,7 +506,8 @@ def face_points(body: Body, face, frame: Frame) -> dict:
             side = float((topo.face_area_centroid(walls[0])[1] - cs[0][0]) @ frame.z)
         k = "boss" if side > 0 else "hole"
         out[k].append(cs[0][0])
-        rounds[k].append(((body.label_of(walls[0]) or "?") if walls else "open", cs[0][0]))
+        lab = body.legacy_label_of if legacy else body.label_of
+        rounds[k].append(((lab(walls[0]) or "?") if walls else "open", cs[0][0]))
     for k in ("hole", "boss"):
         out[k].sort(key=lambda p: tuple(np.round(frame.to_local(p)[:2], 6)))
         rounds[k].sort(key=lambda it: tuple(np.round(frame.to_local(it[1])[:2], 6)))
@@ -476,7 +523,7 @@ def face_points(body: Body, face, frame: Frame) -> dict:
         ws = topo.ordered_wire_edges(w, face)
         if len(vs) >= 2 and len(vs) <= MAX_SIMPLE_EDGES and len(ws) == len(vs):
             lc = frame.to_local(np.mean(vs, axis=0))
-            nb = [_neighbour(body, efmap, face, e) for e in ws]
+            nb = [_neighbour(body, efmap, face, e, legacy) for e in ws]
             # vertex i joins edge i-1 and edge i (in the loop's own direction)
             names = [_pair_name(nb[i - 1], nb[i]) for i in range(len(vs))]
 
@@ -513,7 +560,7 @@ def face_points(body: Body, face, frame: Frame) -> dict:
     out["mid"] = [topo.edge_midpoint(e) for e in oedges]
     out["arc"] = [topo.circle_center_radius(e)[0] for e in oedges if topo.edge_kind(e) == "circle"]
     out["simple"] = True
-    nb = [_neighbour(body, efmap, face, e) for e in oedges]
+    nb = [_neighbour(body, efmap, face, e, legacy) for e in oedges]
     # corner i is where edge i-1 ends and edge i starts
     named["corner"] = _unique_names([(_pair_name(nb[i - 1], nb[i]), verts[i]) for i in range(n)], frame)
     named["mid"] = _unique_names([(nb[i], out["mid"][i]) for i in range(n)], frame)
@@ -572,6 +619,17 @@ class FacePointRef(FrameRef):
             for nm, p in have:
                 if nm == self.index:
                     return Frame.make(p, fr.x, fr.z)
+            # a face that was split ("side#0") may be whole after a change of size, and the
+            # other way round: "#0" and no number name the same face when only one is there
+            loose = [p for nm, p in have if _no_first_piece(nm) == _no_first_piece(self.index)]
+            if len(loose) == 1:
+                return Frame.make(loose[0], fr.x, fr.z)
+            # a name written before split pieces were named by what split them ("side#1")
+            old = face_points(body, face, fr, legacy=True)["named"][self.kind]
+            for cand in (self.index, _no_first_piece(self.index)):
+                hit = [p for nm, p in old if nm == cand or _no_first_piece(nm) == cand]
+                if len(hit) == 1:
+                    return Frame.make(hit[0], fr.x, fr.z)
             what = {"corner": "corner", "mid": "edge middle", "arc": "arc centre", "hole": "hole",
                     "boss": "boss", "inner": "opening corner"}[self.kind]
             avail = ", ".join(_q(nm) for nm, _ in have) or "none"
@@ -610,6 +668,14 @@ class EdgeRef(Ref):
         if body.curves():
             raise RefError(f"{self!r}: the sketch has no curve {self.name!r} "
                            f"(it has {', '.join(n for n, _, _ in body.curves())})")
+        m = re.match(r"^(.*)~(\d+)$", self.name)
+        if m:      # one of several edges between the same two faces ("+Z|rod.side~2")
+            es = body.edges_named(self.name)
+            if not es:
+                plain = body.edges_named(m.group(1))
+                raise RefError(f"{self!r}: there are {len(plain)} edges between those faces now, not "
+                               f"{m.group(2)} or more; pick the edge again")
+            return body, es
         a, b = split_edge_name(self.name)
         return EdgeBetweenRef(FaceRef(self.handle, a), FaceRef(self.handle, b)).resolve(ctx, who=repr(self))
 

@@ -22,6 +22,7 @@ import traceback
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
+from . import topo
 from .body import Body, NameError_
 from .geom import Frame
 from .refs import (DependencyError, FrameRef, GroupHandle, Handle, RefError,
@@ -59,8 +60,11 @@ class Document:
         _STACK.remove(self)
 
     def assign_names(self, namespace: dict):
-        """Variable names become feature names; the rest get op1, op2..."""
+        """Variable names become feature names; the rest get op1, op2...
+        Steps made inside a component are named '<component>/<variable>' first."""
         taken = set()
+        from .component import name_components
+        name_components(self, namespace, taken)
         for k, v in namespace.items():
             if k.startswith("_"):
                 continue
@@ -177,7 +181,17 @@ class Ctx:
         return out
 
     def put(self, body: Body):
+        prev = self.state.get(body.id)
         self.state[body.id] = body
+        # every step that changes a solid is checked: a broken solid looks fine until the next
+        # boolean on it makes garbage, so say so at the step that broke it
+        if (prev is not None and body.role == "solid" and body.shape is not None and prev.shape is not None
+                and not body.shape.IsSame(prev.shape) and topo.solids(body.shape)
+                and not topo.is_valid(body.shape) and topo.is_valid(prev.shape)):
+            self.warn(f"{body.id} came out of this step as a broken solid (the geometry kernel couldn't "
+                      "make a clean shape here); steps after this on it may go wrong. Faces that exactly "
+                      "coincide are the usual cause (a cutter the same size as a hole or flush with a "
+                      "face): make it a little bigger or move it slightly.")
 
     def frame(self, ref, default=None) -> Frame:
         if ref is None:
@@ -280,6 +294,13 @@ class BuildResult:
         return "\n".join(lines)
 
 
+def _note_made_body(feat, before, after):
+    """A step that changes a body can also make one (an extrude of a profile, a split's front
+    part): then its variable means the body it made (see Handle.body_id)."""
+    if feat.kind == "modify":
+        feat.made_body = feat.name in after and feat.name not in before
+
+
 # ===================================================================== engine
 class Engine:
     def __init__(self, max_cache: int = 4000):
@@ -296,11 +317,13 @@ class Engine:
         for feat in (doc.features if limit is None else doc.features[:limit]):
             key = hashlib.sha1((key + feat.signature()).encode()).hexdigest()
             hit = self.cache.get(key)
+            before = state
             if hit is not None:
                 self.cache.move_to_end(key)
                 state, tainted, groups, res = hit
                 r = FeatureResult(**{**res.__dict__, "cached": True})
                 results.append(r)
+                _note_made_body(feat, before, state)
                 continue
             ctx = Ctx(state, tainted, groups, feat)
             t1 = time.perf_counter()
@@ -331,6 +354,7 @@ class Engine:
             res = FeatureResult(feat.name, feat.op, status, message, list(ctx.warnings), ms, feat.line,
                                 info=dict(ctx.info) if status in ("ok", "warning") else {})
             results.append(res)
+            _note_made_body(feat, before, state)
             self.cache[key] = (state, tainted, groups, res)
             if len(self.cache) > self.max_cache:
                 self.cache.popitem(last=False)

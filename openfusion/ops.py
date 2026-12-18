@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import functools
 
+import re
+
 import numpy as np
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
@@ -176,6 +178,32 @@ def _place(ctx, source, onto=None, mode="mate", gap=0.0, angle=0.0, offset=(0.0,
     have = ctx.frame(source)
     m = want.matrix() @ np.linalg.inv(have.matrix())
     ctx.put(body.moved(m, ctx.fid))
+
+
+@_record("modify")
+def _place_parts(ctx, body, at=None, spin=0.0):
+    """Place a component: move every body it made (consumed tools too, so their design anchors
+    come along) so that the component's origin lands on `at`, turned by `spin` about its Z."""
+    fr = ctx.frame(at) if at is not None else Frame.world()
+    if spin:
+        fr = fr.spin(spin)
+    m = fr.matrix()
+    items = body if isinstance(body, (list, tuple)) else [body]
+    ids = []
+    for h in items:
+        if isinstance(h, GroupHandle):
+            ids += list(ctx.groups.get(h._feature.name, ()))
+        elif h._feature.kind == "modify":
+            ids.append(h._feature.name)          # (only if the step made a body of that name)
+        else:
+            ids.append(h.body_id)
+    seen = set()
+    for bid in ids:
+        b = ctx.state.get(bid)
+        if b is None or bid in ctx.tainted or bid in seen:
+            continue
+        seen.add(bid)
+        ctx.put(b.moved(m, ctx.fid))
 
 
 @_record("modify")
@@ -469,7 +497,17 @@ def _single_solid(shape):
 FUZZY = 2e-4
 
 
-def _boolean(op, target, tools, fid):
+# When the kernel gets a boolean wrong it usually does so silently: a pin whose shaft exactly
+# fills a hole can "cut" nothing at all, with no error. So every boolean is checked against
+# where its inputs are (points inside a cutter must be gone, inside a joined tool must be
+# there), and if it's wrong it is tried again with the touching tolerance raised step by step
+# (0.01 mm is still far below a printer's resolution). FUZZY_LADDER[0] is the normal value.
+FUZZY_LADDER = (FUZZY, 2e-3, 1e-2, 3e-2)
+CHECK_POINTS = 600
+CHECK_SECONDS = 0.15
+
+
+def _boolean_once(op, target, tools, fuzzy):
     algo = {"join": BRepAlgoAPI_Fuse, "cut": BRepAlgoAPI_Cut, "intersect": BRepAlgoAPI_Common}[op]()
     args, tls = List_TopoDS_Shape(), List_TopoDS_Shape()
     args.Append(target.shape)
@@ -478,14 +516,196 @@ def _boolean(op, target, tools, fid):
     algo.SetArguments(args)
     algo.SetTools(tls)
     algo.SetRunParallel(True)
-    algo.SetFuzzyValue(FUZZY)
+    algo.SetFuzzyValue(fuzzy)
     # leave the inputs alone: by default the kernel edits them in place, which changes bodies
     # the engine has cached for other steps, and can blow a tolerance up to tens of millimetres
     algo.SetNonDestructive(True)
     algo.Build()
-    if not algo.IsDone():
-        raise RuntimeError(f"{op} failed in the geometry kernel")
     return algo
+
+
+def _classifier(shape):
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    return [BRepClass3d_SolidClassifier(s) for s in topo.solids(shape)]
+
+
+def _state(cls, p):
+    """1 inside, 0 outside, None on the boundary (no verdict)."""
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from OCP.gp import gp_Pnt
+    g = gp_Pnt(*p)
+    on = False
+    for c in cls:
+        c.Perform(g, 1e-7)
+        st = c.State()
+        if st == TopAbs_IN:
+            return 1
+        on = on or st == TopAbs_ON
+    return None if on else 0
+
+
+def _bbox(shape):
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    b = Bnd_Box()
+    BRepBndLib.Add_s(shape, b)
+    lo, hi = b.CornerMin(), b.CornerMax()
+    return np.array([lo.X(), lo.Y(), lo.Z()]), np.array([hi.X(), hi.Y(), hi.Z()])
+
+
+def boolean_mismatches(op, target_shape, tool_shapes, result_shape, n=CHECK_POINTS, budget=CHECK_SECONDS):
+    """Sample points where the boolean changes things and count those the result has wrong
+    (a point inside a cutter and the target that is still there, a point inside a joined tool
+    that isn't). Returns (wrong, checked). The points are the same for the same inputs; the
+    check stops early after `budget` seconds (the kernel's point test is slow on some faces)."""
+    import time
+    if op == "intersect":
+        boxes = [_bbox(target_shape)]
+    else:
+        boxes = [_bbox(s) for s in tool_shapes]
+        if op == "cut":
+            tlo, thi = _bbox(target_shape)
+            boxes = [(np.maximum(lo, tlo), np.minimum(hi, thi)) for lo, hi in boxes]
+        boxes = [(lo, hi) for lo, hi in boxes if np.all(hi > lo)]
+    if not boxes:
+        return 0, 0
+    tc, rc = _classifier(target_shape), _classifier(result_shape)
+    kc = [_classifier(s) for s in tool_shapes]
+    rng = np.random.default_rng(1234)
+    per = max(1, n // len(boxes))
+    pts = np.concatenate([rng.uniform(lo, hi, (per, 3)) for lo, hi in boxes])
+    rng.shuffle(pts)
+    wrong = checked = 0
+    t0 = time.monotonic()
+    for i, p in enumerate(pts):
+        if i % 16 == 15 and time.monotonic() - t0 > budget:
+            break
+        ks = [_state(c, p) for c in kc]
+        if None in ks:
+            continue
+        ink = any(ks)
+        if op != "intersect" and not ink:
+            continue
+        if op == "join":
+            expect = 1
+        else:
+            it = _state(tc, p)
+            if not it:                      # outside the target (or on it): nothing to check
+                continue
+            expect = 0 if op == "cut" else (1 if ink else 0)
+        got = _state(rc, p)
+        if got is None:
+            continue
+        checked += 1
+        wrong += got != expect
+    return wrong, checked
+
+
+def _surface_key(face):
+    """(kind, numbers) for the analytic surfaces booleans trip over when two coincide."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere
+    a = BRepAdaptor_Surface(face)
+    t = a.GetType()
+    def v(p):
+        return np.array([p.X(), p.Y(), p.Z()])
+    if t == GeomAbs_Plane:
+        pl = a.Plane()
+        return "plane", v(pl.Location()), v(pl.Axis().Direction()), 0.0
+    if t == GeomAbs_Cylinder:
+        c = a.Cylinder()
+        return "cyl", v(c.Location()), v(c.Axis().Direction()), c.Radius()
+    if t == GeomAbs_Cone:
+        c = a.Cone()
+        return "cone", v(c.Apex()), v(c.Axis().Direction()), c.SemiAngle()
+    if t == GeomAbs_Sphere:
+        c = a.Sphere()
+        return "sphere", v(c.Location()), np.zeros(3), c.Radius()
+    return None
+
+
+def _same_surface(a, b, tol=1e-3):
+    if a[0] != b[0]:
+        return False
+    kind, pa, da, ra = a
+    _, pb, db, rb = b
+    if abs(ra - rb) > (1e-6 if kind == "cone" else tol):
+        return False
+    if kind == "sphere":
+        return float(np.linalg.norm(pa - pb)) < tol
+    if abs(abs(float(da @ db)) - 1) > 1e-9:
+        return False
+    d = pb - pa
+    if kind == "plane":
+        return abs(float(d @ da)) < tol
+    if kind == "cone":
+        return float(np.linalg.norm(d)) < tol
+    return float(np.linalg.norm(d - (d @ da) * da)) < tol            # cylinder: same axis line
+
+
+def coincident_faces(target_shape, tool_shapes, tol=1e-3) -> bool:
+    """Does a face of a tool lie on the same cylinder / cone / sphere as a face of the target,
+    where the two faces overlap? That's where the kernel gets booleans wrong. (Faces on the
+    same plane are everywhere, parts sitting on one base, and it handles those well.)"""
+    tk = []
+    for f in topo.faces(target_shape):
+        k = _surface_key(f)
+        if k and k[0] != "plane":
+            tk.append((k, _bbox(f)))
+    if not tk:
+        return False
+    for s in tool_shapes:
+        for g in topo.faces(s):
+            kg = _surface_key(g)
+            if not kg or kg[0] == "plane":
+                continue
+            glo, ghi = _bbox(g)
+            for kf, (flo, fhi) in tk:
+                if np.all(flo <= ghi + tol) and np.all(glo <= fhi + tol) and _same_surface(kf, kg, tol):
+                    return True
+    return False
+
+
+def _looks_wrong(wrong, checked):
+    # (a point within the touching tolerance of a face can honestly go either way, but two of
+    # them in one sample is vanishingly unlikely)
+    return wrong >= 2 and wrong > 0.02 * checked
+
+
+class _Checked:
+    """The kernel's boolean (everything passes through to it) plus how it was checked."""
+
+    def __init__(self, algo, fuzzy, suspect):
+        self._algo, self.of_fuzzy, self.of_suspect = algo, fuzzy, suspect
+
+    def __getattr__(self, name):
+        return getattr(self._algo, name)
+
+
+def _boolean(op, target, tools, fid):
+    best = None
+    try:
+        risky = coincident_faces(target.shape, [t.shape for t in tools])
+    except Exception:
+        risky = True
+    for fz in FUZZY_LADDER:
+        algo = _boolean_once(op, target, tools, fz)
+        if not algo.IsDone():
+            continue
+        if not risky:          # no faces on top of each other: the kernel is reliable here
+            return _Checked(algo, fz, False)
+        try:
+            wrong, checked = boolean_mismatches(op, target.shape, [t.shape for t in tools], algo.Shape())
+        except Exception:          # the check itself must never break a working boolean
+            wrong, checked = 0, 0
+        algo = _Checked(algo, fz, _looks_wrong(wrong, checked))
+        if not algo.of_suspect:
+            return algo
+        if best is None or wrong < best[0]:
+            best = (wrong, algo)
+    if best is None:
+        raise RuntimeError(f"{op} failed in the geometry kernel")
+    return best[1]
 
 
 @_record("modify")
@@ -500,6 +720,7 @@ def _combine(ctx, target, tools, op="join", keep_tools=False):
     if not tl:
         raise ValueError("no tool bodies")
     algo = _boolean(op, t, tl, ctx.fid)
+    _report_boolean(ctx, op, algo)
     shape, nsol = _single_solid(algo.Shape())
     if nsol == 0:
         raise RuntimeError(f"{op} produced no solid (do the bodies overlap?)")
@@ -512,7 +733,7 @@ def _combine(ctx, target, tools, op="join", keep_tools=False):
     if op == "join" and abs(v1 - v0 - sum(topo.volume(x.shape) for x in tl)) < 1e-9 * max(1.0, v1) and nsol > 1:
         ctx.warn("the tools do not touch the target")
     inputs = list(t.face_names) + [fn for x in tl for fn in x.face_names]
-    names = propagate_names(algo, inputs, shape, t.frame, t.id)
+    names = propagate_names(algo, inputs, shape, t.frame, t.id, own=len(t.face_names))
     if nsol == 1:
         shape, names = unify_faces(shape, names, t.frame, t.id)
     ctx.put(t.evolve(shape=shape, face_names=names, touched_by=ctx.fid))
@@ -521,6 +742,16 @@ def _combine(ctx, target, tools, op="join", keep_tools=False):
             continue
         role = "reference" if keep_tools == "reference" else "removed"
         ctx.put(x.evolve(role=role, touched_by=ctx.fid))
+
+
+def _report_boolean(ctx, op, algo):
+    word = {"join": "join", "cut": "cut", "intersect": "intersection"}[op]
+    if getattr(algo, "of_suspect", False):
+        ctx.warn(f"the geometry kernel couldn't do this {word} correctly (faces that exactly coincide, "
+                 "such as a pin exactly filling a hole, are the usual cause): check the result, or make "
+                 "the tool a hair bigger or smaller.")
+    elif getattr(algo, "of_fuzzy", FUZZY) != FUZZY:
+        ctx.info["boolean_tolerance"] = algo.of_fuzzy     # (redone with a looser touching tolerance)
 
 
 def _boolean_op(op):
@@ -589,6 +820,46 @@ def _make_fillet(shape, pairs):
     return None
 
 
+def _plain(label):
+    """An edge name without its ~k: the faces a fillet makes along two edges between the same
+    faces are that fillet's pieces #0, #1 (as they always were), not two different names."""
+    return re.sub(r"~\d+$", "", label)
+
+
+def _chain_gen(mk, picked, labels, owner, fid, body=None):
+    """A fillet follows smooth chains: rounding one edge rounds the edges that continue it
+    smoothly. Every face it makes is named after the edge it rounds, picked or not
+    ("fillet1(+X+Z)"), and the corners along the chain after the feature."""
+    out, chain_edges = [], []
+    try:
+        efmap = topo.edge_face_map(body.shape) if body is not None else None
+        for ic in range(1, mk.NbContours() + 1):
+            es = [mk.Edge(ic, ie) for ie in range(1, mk.NbEdges(ic) + 1)]
+            chain_edges += es
+            name = next((labels[k] for k, p in enumerate(picked) if any(p.IsSame(e) for e in es)), None)
+            if name is None:
+                continue
+            for e in es:
+                if not any(p.IsSame(e) for p in picked):
+                    own = _plain(body.edge_label(e, efmap)) if body is not None else _plain(name)
+                    out.append((e, owner, f"{fid}({own})"))
+    except Exception:
+        pass
+    return out + _corner_gen(list(picked) + chain_edges, owner, fid)
+
+
+def _corner_gen(edges, owner, fid):
+    """Where rounded edges meet, the kernel makes corner patches from the vertices: they are
+    "<feature>(corner)" (pieces #0, #1... by position), not anonymous "new" faces."""
+    out, seen = [], topo.ShapeDict()
+    for e in edges:
+        for v in topo.vertices(e):
+            if seen.get(v) is None:
+                seen[v] = True
+                out.append((v, owner, f"{fid}(corner)"))
+    return out
+
+
 @_record("modify")
 def _fillet(ctx, body, edges, r):
     """Round edges with radius r. edges: edge refs or names such as '+X+Z', 'rim+Z',
@@ -611,7 +882,8 @@ def _fillet(ctx, body, edges, r):
     record = tuple(items) + tuple((lbl, r, ctx.fid) for lbl in labels)
     mk = _make_fillet(b.shape, [(e, r) for e in es])
     if mk is not None:
-        gen = [(e, b.id, f"{ctx.fid}({lbl})") for e, lbl in zip(es, labels)]
+        gen = [(e, b.id, f"{ctx.fid}({_plain(lbl)})", f"{ctx.fid}({b.legacy_edge_label(e, efmap)})")
+               for e, lbl in zip(es, labels)] + _chain_gen(mk, es, labels, b.id, ctx.fid, b)
         shape, _ = _single_solid(mk.Shape())
         names = propagate_names(mk, list(b.face_names), shape, b.frame, b.id, gen)
     else:
@@ -625,8 +897,12 @@ def _fillet(ctx, body, edges, r):
                 break
             for e in be:
                 pairs.append((e, rad))
-                gen.append((e, base.id, f"{fid}({lbl})"))
+                gen.append((e, base.id, f"{fid}({_plain(lbl)})", f"{fid}({base.legacy_edge_label(e)})"))
         mk = _make_fillet(base.shape, pairs) if ok else None
+        if mk is not None:
+            for lbl, rad, fid in allitems:
+                be = base.edges_named(lbl)
+                gen += _chain_gen(mk, be, [lbl] * len(be), base.id, fid, base)
         if mk is None:
             shown = ", ".join(labels[:6]) + ("…" if len(labels) > 6 else "")
             raise RuntimeError(f"fillet r={r} failed on {shown}: the radius is probably too large for an adjacent "
@@ -671,7 +947,8 @@ def _chamfer(ctx, body, edges, d, d2=None):
             break
     if not ok:
         raise RuntimeError(f"chamfer d={d} failed; the distance may be too large")
-    gen = [(e, b.id, f"{ctx.fid}({b.edge_label(e, efmap)})") for e in es]
+    gen = [(e, b.id, f"{ctx.fid}({_plain(b.edge_label(e, efmap))})", f"{ctx.fid}({b.legacy_edge_label(e, efmap)})")
+           for e in es] + _corner_gen(es, b.id, ctx.fid)
     shape, _ = _single_solid(mk.Shape())
     if not topo.is_valid(shape):
         raise RuntimeError(f"chamfer d={d} produced a broken solid: the distance is too large for these edges")
@@ -777,11 +1054,12 @@ def _extrude(ctx, face, distance, op="join", target=None, symmetric=False):
         tools = [Body(id=f"{ctx.fid}#tool{i}", shape=p, frame=b.frame, face_names=nm, design=Design())
                  for i, (p, nm, _) in enumerate(prisms)]
         algo = _boolean(op_, target, tools, ctx.fid)
+        _report_boolean(ctx, op_, algo)
         shape, nsol = _single_solid(algo.Shape())
         if nsol == 0:
             raise RuntimeError(f"extrude {op_} left no solid" if sheet else "extrude removed the whole body")
         inputs = list(target.face_names) + [fn for t in tools for fn in t.face_names]
-        names = propagate_names(algo, inputs, shape, target.frame, target.id)
+        names = propagate_names(algo, inputs, shape, target.frame, target.id, own=len(target.face_names))
         if nsol == 1:
             shape, names = unify_faces(shape, names, target.frame, target.id)
         return target.evolve(shape=shape, face_names=names, touched_by=ctx.fid), nsol, abs(topo.volume(shape) - topo.volume(target.shape))
@@ -910,7 +1188,8 @@ def _split(ctx, body, plane="XY"):
         (front if float((c - p.origin) @ p.z) > 0 else back).append(s)
     if not back or not front:
         raise ValueError("the plane does not cut through the body")
-    names = propagate_names(sp, list(b.face_names) + [(tool, FaceName(ctx.fid, "cut"))], res, b.frame, b.id)
+    names = propagate_names(sp, list(b.face_names) + [(tool, FaceName(ctx.fid, "cut"))], res, b.frame, b.id,
+                            own=len(b.face_names))
 
     def side(solids, owner):
         shape = solids[0] if len(solids) == 1 else topo.compound(solids)

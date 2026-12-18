@@ -148,7 +148,7 @@ openfusion gui bracket.ofs           # the modeling app opens in your browser
   (on Windows and Linux: Alt+letter and Alt+Shift+letter). Control has almost no system
   conflicts on a Mac, and nothing fires while you type in the script pane. Press **?** for the
   full sheet. The main ones: ⌃B box, ⌃C cylinder, ⌃S sphere, ⌃E (or ⌃Q) Push/Pull, ⌃F fillet,
-  ⌃⇧F chamfer, ⌃U combine, ⌃M move, ⌃⇧M point to point, ⌃J place, ⌃P pattern, ⌃Y mirror,
+  ⌃⇧F chamfer, ⌃U combine, ⌃M move, ⌃⇧M move point to point, ⌃J place, ⌃P pattern, ⌃Y mirror,
   ⌃I measure. View: ⌥0 home, ⌥F fit, ⌥1 to ⌥6 front, back, left, right, top, bottom.
 - **Every tool dialog shows its shortcut** under the help text (e.g. *Shortcut: ⌃B Control+B*).
 - **Selection readout.** Whatever is selected is measured in a small panel at the bottom of the view:
@@ -177,14 +177,16 @@ openfusion gui bracket.ofs           # the modeling app opens in your browser
   to cut a hole). The dialog's size fields follow the cursor and the arrows while you drag, and typing
 in a field updates the ghost. The arrows only change the dialog's numbers; one statement with the final sizes
   is written on OK.
-- **Move** (⌃M): drag the arrows to slide and the rings to turn (0.5 mm and 5° steps; Shift for
-  0.1 mm and 1°), or type values. The body moves on screen as you go. **Pivot**: click Set, then
-  any point; turns happen about it (default: the body's origin). **Point to point** (⌃⇧M): click
-  a point on the moving body, then where it should go. **Several bodies**: Shift-select them before
+- **Move** (⌃M) is one dialog with two tabs. **Arrows & turns**: drag the arrows to slide and the
+  rings to turn (0.5 mm and 5° steps; Shift for 0.1 mm and 1°), or type values. The body moves on
+  screen as you go. **Pivot**: click Set, then any point; turns happen about it (default: the
+  body's origin). **Point to point** (⌃⇧M opens Move on this tab): click a point on the moving
+  body, then where it should go. Switching tab keeps the bodies, the copy tick and X/Y/Z; editing a
+  step, switching tab rewrites that step the other way. **Several bodies**: Shift-select them before
   opening Move, or click bodies while it's open (click one again to take it out); they move
-  together, about the first one's origin and along its axes. **Result: Copy** leaves the originals
-  where they are and moves copies (`copy1 = move(body=[plate, post], dx=60, copy=True)` makes
-  `copy1` and `copy1_1`; `copy1[1]` in a script). Both work in Point to point too.
+  together, about the first one's origin and along its axes. **Keep the original (move a copy)**
+  leaves the originals where they are and moves copies (`copy1 = move(body=[plate, post], dx=60,
+  copy=True)` makes `copy1` and `copy1_1`; `copy1[1]` in a script), on either tab.
 - **View.** The **ViewCube** (top right) turns with the camera: click any of its faces, edges or
   corners to look from there, drag it to orbit, or use the home and fit buttons under it. The world
   origin and the X (red), Y (green) and Z (blue) axes are always drawn. The **grid follows the
@@ -270,6 +272,28 @@ openfusion view  part.ofs -o part.html                 # single offline HTML fil
 `build` exits with status 1 and exports nothing if any feature fails, unless you name the bodies with `--body`
 (then only those must be up to date). `--each` writes one file per body.
 
+**Checking a script without the app** (for writing parts by hand or with a language model):
+
+```bash
+openfusion inspect part.ofs                       # every body: size, volume, sound or not (and each
+                                                  #   loose piece), anchors, every face and edge by name
+openfusion inspect part.ofs --body lid --points   # + every named point on each flat face, as the
+                                                  #   exact reference text to paste
+openfusion inspect part.ofs --at 'lid.anchor("-Z").flipped()'   # where a reference lands (origin, x, y, z)
+openfusion render  part.ofs -o view.png           # a PNG: iso, front, top and right views
+openfusion render  part.ofs -o v.png --view iso_below --face lid:+Z --edge lid:+X+Z --at 'REF'
+```
+
+`render` needs no browser or GPU (a small software renderer): flat shading, the model's edges,
+an axis triad, and the face, edge or point you name painted orange or red, so you can see that a
+name means what you think. `inspect --json` gives the same as data.
+
+**Writing parts with a language model.** `skills/openfusion-modeling/SKILL.md` is a skill for
+Claude (or any LLM agent with a shell) that builds parts by script in stages: a parameter table,
+one stage at a time checked with `build`, `inspect` and `render`, names read from `inspect` and
+never guessed, fit checks with probe files, and a final flex of the parameters.
+`examples/project_box.ofs` was built that way.
+
 ## A script
 
 ```python
@@ -306,6 +330,8 @@ the timeline only recomputes the end. More in `examples/`:
 | `plate_post.ofs` | Placement by anchor, hole pattern as tools, fillets on generated edges |
 | `enclosure.ofs` | A printable project box and lid; bosses placed from a consumed body's anchors |
 | `showcase.ofs` | Every primitive, mirror naming, a reference body |
+| `project_box.ofs` | A 36-step enclosure written by script (insert bosses, USB-C opening, notched lid lip, countersunk screws, vents, engraved label) |
+| `frigate.ofs` | A 135-step gothic sci-fi ship built from components |
 
 ## Naming rules
 
@@ -314,14 +340,29 @@ angle 0 is local +X; angles grow counterclockwise about +Z.
 
 - **Faces** aligned with the axes are named by outward normal: `+X -X +Y -Y +Z -Z`.
 - **Edges** are named by the two faces they join, X before Y before Z: `+X+Z`, `-X+Y`.
-  Cylinder rims are `rim+Z`, `rim-Z`. Any edge can be named `faceA|faceB`.
+  Cylinder rims are `rim+Z`, `rim-Z`. Any edge can be named `faceA|faceB` (split at the `|`
+  outside brackets, since face names can contain one). Where two faces meet along more than one
+  edge, each is `faceA|faceB~1`, `~2`... in order along X, then Y, then Z; the name without `~k`
+  means all of them.
 - **Vertices** of a box: three signs, `+-+`.
-- **Pieces.** When a step splits a face (a slot across the top), the pieces are `+Z#0`, `+Z#1`...
-  in order along the body's X, then Y, then Z, and `+Z` still means all of them. A piece keeps
-  its number through later steps: cut the left piece in two and the right one is still `+Z#1`
-  (the new piece takes the next free number). Faces made by a step are named after it
-  (`lug.side(top)`, `h1.wall`, `f1(+X+Z)`), so adding or changing an earlier step doesn't
-  rename them; a hole with several positions numbers each hole's faces by its place in the list.
+- **Pieces are named by what split them.** When a step splits a face, each piece is named, in
+  brackets, after the tool faces that border it: a slot `a` across the top leaves `+Z[a.-X]` and
+  `+Z[a.+X]`; a second slot `b` makes the middle piece `+Z[a.+X,b.-X]`; cutting a piece again adds
+  a bracket (`+Z[a.-X][hole.side]`). So a piece's name can be written down from the script, and it
+  stays with its piece when sizes change the order of the pieces. When the tool's faces don't
+  tell the pieces apart, they are named by the body's own faces each one meets and the others
+  don't (`side[-Z]`), and only failing that by position (`#0`, `#1`... along X, then Y, then Z).
+  `+Z` still means every piece, `+Z[a.+X]` every piece next to a's +X wall, and the full label
+  exactly one face. Every piece also keeps its number by position, so `+Z#1` in an older script
+  still finds the piece it always meant; `+Z#0` also finds the face when it isn't split. Faces made
+  by a step are named after it (`lug.side(top)`, `h1.wall`, `f1(+X+Z)`), so adding or changing an
+  earlier step doesn't rename them; a hole with several positions numbers each hole's faces by its
+  place in the list.
+- **Profiles name their edges** (a `rect`'s sides `-Y`, `+X`, `+Y`, `-X` in its own plane; a
+  `points` profile's edge i, from point i to i+1, `e<i>`; a circle `rim`), so what is built from
+  them is named too: an extrude's sides `side(+X)`, a loft's `side(+X)` or, through several
+  sections, `side(+X)#k` for the span from section k to k+1. A ruled loft between straight-sided
+  sections has true flat sides (corners, sketches and holes work on them).
 - **Anchor frames on faces**: Z points out of the face. On top and bottom faces X = +X;
   on side faces X points right as seen from outside and Y points up.
 
@@ -342,8 +383,11 @@ other way; a corner-based box keeps its footprint.
 
 **After operations**, faces keep their names. Faces that came from a tool body keep the
 tool's name (`plate.face("post.side")`); fillet and chamfer faces are named after the edge
-(`fillet1(+X+Z)`); a face split into pieces becomes `+Z#0`, `+Z#1`, ordered along X, then Y.
-`plate.face("+Z")` still returns every piece.
+(`fillet1(+X+Z)`), including the faces along the smooth chain a fillet follows (each after its
+own edge), and the patches where several rounded edges meet are `fillet1(corner)`; a face split
+into pieces becomes `+Z#0`, `+Z#1`, ordered along X, then Y. `plate.face("+Z")` still returns
+every piece. Every face and edge of a body has a name of its own: a copy or mirror joined back
+onto its source gets pieces (`body23.chamfer1#0`, `#1`), not two faces with one name.
 
 **Points on a face** are named after the faces that make them, so a name stays with its point
 whatever later steps add to the face:
@@ -378,6 +422,22 @@ face. Use design anchors for placement.
 reference falls back to the design anchor of the same name, then the body origin. The feature
 turns yellow and the report says exactly what fell back. Add `.strict()` to a reference to make
 that an error instead.
+
+**Booleans are checked.** The geometry kernel sometimes gets a cut or join wrong without saying
+so, usually where a tool's curved face lies exactly on one of the part's (a pin whose shaft is
+the hole's own cylinder): the cut removes nothing. Whenever a tool and the part share a
+cylinder, cone or sphere, the result is checked against sample points (inside the cutter and
+the part must be gone; inside a joined tool must be there). If it's wrong, the boolean is redone
+with a looser touching tolerance (up to 0.03 mm); if it's still wrong, the step turns yellow and
+says so instead of passing it off as done.
+
+**Every step is checked for a sound solid.** After a join or cut, neighbouring faces on the
+same surface are merged (as Fusion does), and a merge is kept only if the solid is still sound.
+If a step still leaves a broken solid, it turns yellow and says so: a broken solid looks fine
+until the next boolean on it produces floating faces. The usual cause is faces that exactly
+coincide (a cutter exactly the size of a hole, or flush with a face); make it a little bigger
+or move it slightly. To push a face in or out by a small amount (print clearance), extrude the
+face itself: `extrude(face=part.face("+Z"), distance=-0.2)` pushes it 0.2 mm into the part.
 
 **Mirror** makes a physically mirrored copy named as if it had been built from scratch:
 `+X`/`-X` and `+Z`/`-Z` match the original's reflected faces, the mirror's `+Y` is the
@@ -417,9 +477,43 @@ reflection of the original's `-Y`, and angles still run counterclockwise in its 
 | `set_anchor(body, "name", at=ref)` | Define or redefine a named anchor from that step on |
 | `set_role(body, "solid"/"reference"/"removed")`, `remove(body)` | Reference bodies are snappable ghosts, never in booleans or exports unless named as tools |
 
-Any anchor reference accepts `.offset(x, y, z)` (in its own frame), `.spin(angle)` and
-`.flipped()`. Face anchors point out of the face, so use `.flipped()` to grow a cutter into
+Any anchor reference accepts `.offset(x, y, z)` (in its own frame), `.spin(angle)`, `.flipped()`
+and `.level()` (keep Z, turn X as nearly as possible toward world +X, or `.level("Y")`... : a
+predictable way round on slanted faces), applied in the order written: `a.flipped().offset(z=1)` moves 1 along the flipped
+Z, `a.offset(z=1).flipped()` moves 1 out of the face and then turns round. Face anchors point out of the face, so use `.flipped()` to grow a cutter into
 it. `world.bed`, `world.anchor("XY"/"XZ"/"YZ")` and `world.point(x, y, z)` reference the world.
+
+## Components
+
+Big models are built from components: functions that build one part around the origin, called
+with `component()`, which names the steps inside after the call and places the result.
+
+```python
+def engine(r=5, length=14):
+    collar = cylinder(r=1.15 * r, h=3)
+    bell = cone(r1=0.75 * r, r2=r, h=length, at=collar.anchor("+Z").offset(z=-0.2))
+    join(collar, tools=[bell])
+    return collar
+
+stern = hull.face("start").anchor().level("Y")
+main = component(engine, r=6.5, at=stern.offset(z=-0.5))
+port = component(engine, r=4, at=stern.offset(x=-11, y=-3, z=-0.5))
+join(hull, tools=[main.collar, port.collar])
+```
+
+- Steps inside are named `<component>/<variable>` (`main/collar`, `main/bell`, `main/join1`;
+  `main/at` is the placement). The component's name is its variable, or `name="..."`, or the
+  function's name and a number (`engine1`) in call order. Components can call components
+  (`ship/port/collar`).
+- `main.collar`, `main["bell"]`, `main.parts`: the part's bodies by their names in the function.
+- `at=` puts the component's origin on an anchor; `spin=` turns it about that anchor's Z. Everything
+  it made moves together, consumed tools included (their design anchors stay usable).
+- A component may only create and change its own bodies; joining it to the rest happens after.
+- `examples/frigate.ofs`: a 135-step gothic frigate (hull loft, engines, a tower with lancet
+  windows and spires, wings, turrets, buttresses, panel lines), every part a component.
+
+A step that changes a body but also makes one of its own (an extrude of a profile, a split's
+front part) gives its variable the body it made: `blade = extrude(profile(...), 2)` is the solid.
 
 ## Sketches
 
@@ -595,6 +689,9 @@ openfusion/
   loftshell.py   shell for bodies with smooth lofts: inner walls as lofts, chunks joined by tubes
   sweepshell.py  shell by sweeping a ball over the skin, for everything else the offset can't do
   export.py      STEP, STL, 3MF, viewer scene
+  modelinfo.py   openfusion inspect: bodies, faces, edges and points by name
+  component.py   components: named, placed sub-assemblies
+  render.py      openfusion render: a software renderer, PNG views without a browser
   scriptedit.py  surgical script edits: the GUI <-> script round trip
   viewer/        read-only live and static viewer (three.js r128 vendored, MIT)
   gui/server.py  the modeling app's server: sessions, undo, preview, file watching
@@ -605,6 +702,7 @@ openfusion/
   cli.py         openfusion command
 gui-src/         frontend source; `npm install && npm run build` rebuilds gui/static/app.js
 examples/        sample parts
+skills/          openfusion-modeling: a skill for building parts by script with an LLM
 packaging/mac/   build_app.sh (the shareable .app/.dmg), icons, friends' read-me
 tests/           every operation, reference, route and command; randomized sweeps; the GUI in a browser
 tools/           function_coverage.py: lists any function no test runs

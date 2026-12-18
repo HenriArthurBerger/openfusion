@@ -394,6 +394,9 @@ class Session:
                 out[bid] = bid
             elif m and m.group(1) in groups:
                 out[bid] = f"{m.group(1)}[{m.group(2)}]"
+            elif "/" in bid:            # a component's part: engine_l/bell is engine_l.bell
+                from ..component import expr_of
+                out[bid] = expr_of(bid, {f["name"] for f in self.desc.get("features", [])})
             else:
                 out[bid] = None
         return out

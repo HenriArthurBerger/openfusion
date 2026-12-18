@@ -1,0 +1,155 @@
+# A gothic sci-fi frigate, built from components by script with the openfusion-modeling skill:
+# a ruled-loft hull, three engines, a stepped tower with lancet windows and spires, wings with
+# gun pods, turrets, buttress fins, cathedral windows, panel lines and a ram. Change L, beam
+# and depth: everything follows.
+from openfusion import *
+
+params({
+    "L":      140 * mm,  # hull length (stern to prow, along +X)
+    "beam":   36 * mm,   # hull width at the widest section (Y)
+    "depth":  20 * mm,   # hull height at the widest section (Z)
+})
+
+# --- hull: a ruled loft through five cross-sections, stern (x=0) to prow (x=L) -------------
+def hull_shape(L, beam, depth):
+    # (position along the hull, width, height, height of the section centre)
+    stations = [(0.00, 0.80, 0.80, 0.00), (0.15, 1.00, 1.00, 0.00), (0.55, 0.95, 0.85, -0.04),
+                (0.85, 0.55, 0.50, -0.10), (1.00, 0.20, 0.22, -0.14)]
+    secs = [profile(rect=(w * beam, h * depth), origin="center",
+                    at=world.anchor("YZ").offset(y=zc * depth, z=x * L))
+            for x, w, h, zc in stations]
+    hull = loft(sections=secs, ruled=True)
+    return hull
+
+hull_c = component(hull_shape, P.L, P.beam, P.depth)
+hull = hull_c.hull
+
+# --- engines: built along +Z from the origin, mounted on the stern ----------------------------
+def engine(r=5, length=14):
+    collar = cylinder(r=1.15 * r, h=3)
+    bell = cone(r1=0.75 * r, r2=r, h=length, at=collar.anchor("+Z").offset(z=-0.2))
+    lip = torus(R=r - 0.35, r=0.55, at=bell.anchor("+Z").offset(z=-0.4))
+    join(collar, tools=[bell, lip])
+    throat = cone(r1=0.4 * r, r2=r - 0.9, h=length, at=bell.anchor("-Z").flipped().offset(z=1.5))
+    cut(collar, tools=[throat])
+    return collar
+
+stern = hull.face("start").anchor().level("Y")       # Z out of the stern, X along world Y, Y down
+main_engine = component(engine, r=6.5, length=16, at=stern.offset(z=-0.5))
+port_engine = component(engine, r=4, length=12, at=stern.offset(x=-11, y=-3, z=-0.5))
+starboard_engine = component(engine, r=4, length=12, at=stern.offset(x=11, y=-3, z=-0.5))
+
+# --- the bridge: a stepped gothic tower with lancet windows and spires -----------------------
+def lancet(w=1.4, h=3.2, depth=3):
+    """A pointed-arch window cutter, standing on the origin, cutting along -Z."""
+    shaft = box(length=w, width=h - w / 2, height=depth, origin="center_xy", at=world.point(0, (h - w / 2) / 2, -depth))
+    arch = cylinder(r=w / 2, h=depth, at=world.point(0, h - w / 2, -depth))
+    join(shaft, tools=[arch])
+    return shaft
+
+def spire(r=1.2, h=9):
+    plinth = box(length=2 * r + 0.6, width=2 * r + 0.6, height=1.2, origin="center_xy")
+    needle = cone(r1=r, r2=0.05, h=h, at=plinth.anchor("+Z").offset(z=-0.1))
+    finial = sphere(r=0.45 * r, at=needle.anchor("-Z").offset(z=-0.55 * h))
+    join(plinth, tools=[needle, finial])
+    return plinth
+
+def tower(d=26, w=18, h1=7, h2=6, h3=5):
+    tier1 = box(length=d, width=w, height=h1, origin="center_xy")
+    tier2 = box(length=0.75 * d, width=0.75 * w, height=h2 + 0.1, origin="center_xy",
+                at=tier1.anchor("+Z").offset(z=-0.1))
+    tier3 = box(length=0.5 * d, width=0.5 * w, height=h3 + 0.1, origin="center_xy",
+                at=tier2.anchor("+Z").offset(z=-0.1))
+    join(tier1, tools=[tier2, tier3])
+    eaves = chamfer(tier1, edges=["+X+Z", "-X+Z", "+Y+Z", "-Y+Z"], d=1)
+    # a row of lancet windows along each long side of the middle tier (x along the side, y up)
+    win = component(lancet, at=tier2.anchor("+Y").offset(x=-0.3 * d, y=-h2 / 2 + 1).level("-X").spin(0))
+    wins = pattern_rect(win.shaft, x=(5, 0.15 * d), frame="world")
+    win_s = component(lancet, at=tier2.anchor("-Y").offset(x=-0.3 * d, y=-h2 / 2 + 1))
+    wins_s = pattern_rect(win_s.shaft, x=(5, 0.15 * d), frame="world")
+    cut(tier1, tools=[wins, wins_s])
+    # spires on the corners of the top tier, a tall one in the middle
+    s1 = component(spire, at=tier3.anchor("+Z").offset(x=0.25 * d - 1.5, y=0.25 * w - 1.5, z=-0.1))
+    s2 = component(spire, at=tier3.anchor("+Z").offset(x=-0.25 * d + 1.5, y=0.25 * w - 1.5, z=-0.1))
+    s3 = component(spire, at=tier3.anchor("+Z").offset(x=0.25 * d - 1.5, y=-0.25 * w + 1.5, z=-0.1))
+    s4 = component(spire, at=tier3.anchor("+Z").offset(x=-0.25 * d + 1.5, y=-0.25 * w + 1.5, z=-0.1))
+    s5 = component(spire, r=1.8, h=14, at=tier3.anchor("+Z").offset(z=-0.1))
+    join(tier1, tools=[s1.plinth, s2.plinth, s3.plinth, s4.plinth, s5.plinth])
+    return tier1
+
+top_aft = hull.face("side(+Y)#1").anchor().level()        # Z out of the top panel, X toward the prow
+bridge = component(tower, at=top_aft.offset(x=-8, z=-0.3))
+
+# --- wings: a ruled loft from a root section on the hull side out to the tip ----------------
+def wing(chord=34, span=22, t=3, sweep=14, tip_chord=12):
+    root = profile(points=[(-chord / 2, 0), (chord / 2 - 4, -t / 2), (chord / 2, 0), (chord / 2 - 4, t / 2)])
+    tip = profile(points=[(-chord / 2 + sweep, 0), (-chord / 2 + sweep + tip_chord - 2, -t / 4),
+                          (-chord / 2 + sweep + tip_chord, 0), (-chord / 2 + sweep + tip_chord - 2, t / 4)],
+                  at=world.point(0, 0, span))
+    blade = loft(sections=[root, tip], ruled=True)
+    # a gun pod at the tip, along the chord (world YZ plane: its Z is local X, its Y local Z)
+    pod = cylinder(r=1.6, h=tip_chord + 4, at=world.anchor("YZ").offset(y=span - 0.6, z=-chord / 2 + sweep - 1))
+    join(blade, tools=[pod])
+    return blade
+
+wing_p = component(wing, at=hull.face("side(+X)#1").anchor().level().offset(x=-6, z=-1))
+wing_s = component(wing, at=hull.face("side(-X)#1").anchor().level().offset(x=-6, z=-1))
+
+# --- turrets along the spine ----------------------------------------------------------------
+def turret(r=3.5):
+    ring = cylinder(r=r, h=1.2)
+    house = box(length=1.7 * r, width=1.4 * r, height=0.9 * r, origin="center_xy", at=ring.anchor("+Z").offset(z=-0.1))
+    house_slope = chamfer(house, edges=["+X+Z"], d=0.5 * r)
+    gun_l = cylinder(r=0.35, h=2.4 * r, at=house.anchor("-X").flipped().offset(x=0.3 * r, y=-0.1 * r, z=-0.3))
+    gun_r = cylinder(r=0.35, h=2.4 * r, at=house.anchor("-X").flipped().offset(x=-0.3 * r, y=-0.1 * r, z=-0.3))
+    join(ring, tools=[house, gun_l, gun_r])
+    return ring
+
+top_fwd = hull.face("side(+Y)#2").anchor().level()
+t1 = component(turret, at=top_fwd.offset(x=-8, z=-0.3))
+t2 = component(turret, r=3, at=top_fwd.offset(x=12, z=-0.3))
+t3 = component(turret, r=3, at=top_aft.offset(x=18, z=-0.3))
+
+# --- buttress fins down both flanks (gothic detail) -------------------------------------------
+def fin(h=6, reach=3.5, t=1.2):
+    """A buttress in its mount's frame: along the wall (local -Y is up, Z out of the wall),
+    projecting out at the bottom; t thick along local X."""
+    side = profile(points=[(0, 0), (-h, 0), (0, reach)], at=world.anchor("YZ").offset(z=-t / 2))
+    blade = extrude(side, t)
+    return blade
+
+flank_p = hull.face("side(+X)#1").anchor().level()              # Z out of the side, X to the prow, Y down
+flank_s = hull.face("side(-X)#1").anchor().level().spin(180)    # (turned so Y is down here too)
+n_fins = max(3, int(0.36 * P.L / 6))                         # one every 6 mm along 36 % of the hull
+fin_p = component(fin, at=flank_p.offset(x=-(n_fins - 1) * 3, y=3, z=-0.3))
+fins_p = pattern_rect(fin_p.blade, x=(n_fins, 6), along=flank_p)      # along the side face itself
+fin_s = component(fin, at=flank_s.offset(x=(n_fins - 1) * 3, y=3, z=-0.3))
+fins_s = pattern_rect(fin_s.blade, x=(n_fins, -6), along=flank_s)
+
+# --- panel grooves across the forward top panel -----------------------------------------------
+groove = box(length=0.6, width=60, height=1, origin="center", at=top_fwd.offset(x=-14))
+grooves = pattern_rect(groove, x=(6, 5))                  # (along the panel's own slope)
+
+# --- cathedral windows along the forward flanks, spires down the spine, a ram at the prow -------
+flank_fp = hull.face("side(+X)#2").anchor().level()
+flank_fs = hull.face("side(-X)#2").anchor().level().spin(180)
+nave_p = component(lancet, w=1.2, h=3, at=flank_fp.offset(x=-12, y=0.5))
+naves_p = pattern_rect(nave_p.shaft, x=(6, 4.5), along=flank_fp)
+nave_s = component(lancet, w=1.2, h=3, at=flank_fs.offset(x=12, y=0.5))
+naves_s = pattern_rect(nave_s.shaft, x=(6, -4.5), along=flank_fs)
+
+spine = component(spire, r=0.8, h=5, at=hull.face("side(+Y)#0").anchor().level().offset(x=-4, z=-0.2))
+spines = pattern_rect(spine.plinth, x=(3, 5), along=hull.face("side(+Y)#0").anchor().level())
+
+def ram(length=16, w=5, h=3):
+    blade = loft(sections=[profile(rect=(w, h), origin="center"),
+                           profile(rect=(0.4, 0.4), origin="center", at=world.point(0, 0, length))], ruled=True)
+    return blade
+
+prow = component(ram, w=0.18 * P.beam, h=0.2 * P.depth, at=hull.face("end").anchor().level("Y").offset(z=-0.5))
+
+# --- assemble ---------------------------------------------------------------------------------
+parts = join(hull, tools=[main_engine.collar, port_engine.collar, starboard_engine.collar, bridge.tier1,
+                          wing_p.blade, wing_s.blade, t1.ring, t2.ring, t3.ring, fins_p, fins_s,
+                          spines, prow.blade])
+panel_lines = cut(hull, tools=[grooves, naves_p, naves_s])

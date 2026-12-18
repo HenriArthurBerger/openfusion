@@ -148,7 +148,9 @@ def test_names_survive_cut_and_split():
            "cut(a, tools=[s])")
     a = r.bodies["a"]
     labels = a.face_labels()
-    assert "+Z#0" in labels and "+Z#1" in labels, labels
+    # the pieces are named by the cutter's walls they border; their old numbers still find them
+    assert "+Z[s.-X]" in labels and "+Z[s.+X]" in labels, labels
+    assert a.faces_named("+Z#0") == a.faces_named("+Z[s.-X]") and a.faces_named("+Z#1") == a.faces_named("+Z[s.+X]")
     assert len(a.faces_named("+Z")) == 2, "bare name returns every piece"
     # pieces ordered along local X
     c0 = topo.face_area_centroid(a.faces_named("+Z#0")[0])[1]

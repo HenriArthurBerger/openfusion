@@ -77,6 +77,16 @@ export class Dialog {
   }
 
   field(key) { return (this.tool.fields || []).find((f) => f.key === key); }
+
+  // another tab of the same dialog (Move: arrows & turns / point to point): what both tabs
+  // have (the bodies, Copy, X/Y/Z) comes along; editing a step, it stays that step
+  switchTab(id) {
+    if (id === this.id || !TOOLS[id]) return;
+    const args = this.args(), keys = new Set((TOOLS[id].fields || []).map((f) => f.key));
+    const carry = Object.fromEntries(Object.entries(args).filter(([k]) => keys.has(k)));
+    if (this.edit) this.app.openTool(id, { edit: this.edit, args: carry });
+    else this.app.openTool(id, { carry });
+  }
   isMulti(key) { const f = this.field(key); return f && MULTI.has(f.kind); }
 
   init(f, text) {
@@ -90,7 +100,7 @@ export class Dialog {
       this.values[f.key + ".0"] = parts[0] || ""; this.values[f.key + ".1"] = parts[1] || "";
     } else if (MULTI.has(f.kind)) {
       this.items[f.key] = text ? (text.trim().startsWith("[") ? splitList(text) : [text.trim()]) : [];
-    } else if (f.kind === "choice") {
+    } else if (f.kind === "choice" || f.kind === "check") {
       this.values[f.key] = text ? unquote(text) : f.def;
     } else if (f.kind === "text" || f.kind === "facename") {
       this.values[f.key] = text ? unquote(text) : (f.def || "");
@@ -126,6 +136,8 @@ export class Dialog {
       } else if (f.kind === "choice") {
         const val = this.values[f.key];
         v = val === f.def ? "" : (f.raw || []).includes(val) ? val : q(val);
+      } else if (f.kind === "check") {
+        v = this.values[f.key] === "True" ? "True" : "";
       } else if (f.kind === "text" || f.kind === "facename") v = this.values[f.key] ? q(this.values[f.key]) : "";
       else v = this.text(f.key);
       if (f.kind === "num" && f.key === "spin" && (v === "0" || v === "0.0")) v = "";
@@ -138,7 +150,8 @@ export class Dialog {
       if (m) out[hb.key] = m[1];
     }
     if (this.edit) {   // keep arguments this dialog does not show (typed in the script)
-      const known = new Set((this.tool.fields || []).map((f) => f.key));
+      // (a tabbed dialog knows its other tabs' arguments too: switching tab drops them)
+      const known = new Set([this.tool, ...(this.tool.tabs || []).map(([id]) => TOOLS[id])].flatMap((t) => (t.fields || []).map((f) => f.key)));
       for (const [k, v] of Object.entries(this.app.featureArgs(this.edit))) if (!known.has(k)) out[k] = v;
     }
     return out;
@@ -161,6 +174,8 @@ export class Dialog {
       ? `<select id="dlg-op" aria-label="Operation">${t.ops.map((o) => `<option value="${o}" ${o === this.op ? "selected" : ""}>${o[0].toUpperCase() + o.slice(1)}</option>`).join("")}</select>` : "";
     const title = this.edit ? `Edit ${esc(this.edit)}` : esc(t.label);
     let html = `<div class="dlg-head"><b>${title}</b>${opSel}<span>${esc(this.op || "")}</span></div>`;
+    if (t.tabs) html += `<div class="dlg-tabs" role="tablist">${t.tabs.map(([id, label]) =>
+      `<button type="button" role="tab" data-tab="${id}" aria-selected="${id === this.id}" tabindex="-1">${esc(label)}</button>`).join("")}</div>`;
     if (t.help) html += `<div class="dlg-help">${esc(t.help)}</div>`;
     if (t.key) {
       const keys = [t.key, t.alt].filter(Boolean);
@@ -171,6 +186,10 @@ export class Dialog {
     for (const f of t.fields || []) {
       if (f.hidden) continue;
       const id = `fld-${f.key}`;
+      if (f.kind === "check") {
+        html += `<div class="field check"><span></span><label><input type="checkbox" id="${id}" data-key="${f.key}" ${this.values[f.key] === "True" ? "checked" : ""}> ${esc(f.label)}</label></div>`;
+        continue;
+      }
       html += `<div class="field"><label for="${id}">${esc(f.label)}${f.unit ? ` <small>${esc(f.unit)}</small>` : ""}</label>`;
       const flip = f.flip ? `<button type="button" class="pick flip" tabindex="-1" data-flip="${f.kind === "pair" ? f.key + ".1" : f.key}" title="Flip the direction (negates the value)" aria-label="Flip ${esc(f.label)}">⇄</button>` : "";
       if (f.kind === "num" || f.kind === "text") {
@@ -223,6 +242,7 @@ export class Dialog {
     }));
     d.querySelectorAll("[data-all]").forEach((b) => b.addEventListener("click", () => this.allEdges(b.dataset.all)));
     d.querySelectorAll("[data-flip]").forEach((b) => b.addEventListener("click", () => this.flip(b.dataset.flip)));
+    d.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => this.switchTab(b.dataset.tab)));
     d.querySelectorAll("[data-axis]").forEach((b) => b.addEventListener("click", () => {
       const key = b.closest(".slot").dataset.slot; this.setSlot(key, q(b.dataset.axis)); this.advance(key);
     }));
@@ -259,7 +279,8 @@ export class Dialog {
       this.values.points = !t || t.startsWith("[") || !this.pts.length ? t : `[${this.pts.map(([x, y]) => `(${fmt(x)}, ${fmt(y)})`).join(", ")}]`;
       this.drawPoly(); this.schedule(); return;
     }
-    if (this.isMulti(key)) this.items[key] = el.value.trim().startsWith("[") || !el.value.trim() ? splitList(el.value) : [el.value.trim()];
+    if (el.type === "checkbox") this.values[key] = el.checked ? "True" : "False";
+    else if (this.isMulti(key)) this.items[key] = el.value.trim().startsWith("[") || !el.value.trim() ? splitList(el.value) : [el.value.trim()];
     else this.values[key] = el.value;
     const m = key.match(/^(.+)\.(\d)$/), sf = m && this.field(m[1]);
     if (sf && sf.kind === "scale" && this.values[m[1] + ".lock"]) {      // uniform: the other two follow

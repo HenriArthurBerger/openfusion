@@ -349,7 +349,7 @@ class App {
         const snaps = this.vp.snapCandidates({ face: face.entry, body: face.body, label: face.label, point: face.point });
         preset.source = this.fixRef(snaps[0].ref, true); frames.source = snaps[0].frame;
       }
-      opts.preset = preset; opts.frames = frames;
+      opts.preset = { ...preset, ...(opts.carry || {}) }; opts.frames = frames;
     }
     document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === id)));
     this.dialog = new Dialog(this, id, opts);
@@ -975,7 +975,7 @@ class App {
     $("help").innerHTML = `<div class="help-card" role="dialog" aria-label="Keyboard shortcuts">
       <div class="help-head"><b>Keyboard shortcuts</b><button id="help-close">Close</button></div>
       <div class="help-cols">
-        <section><h2>Operations</h2><table>${rows(ops.map(([, t]) => [keyLabel(t.key) + (t.alt ? ` or ${keyLabel(t.alt)}` : ""), t.label]))}</table></section>
+        <section><h2>Operations</h2><table>${rows(ops.map(([, t]) => [keyLabel(t.key) + (t.alt ? ` or ${keyLabel(t.alt)}` : ""), t.helpLabel || t.label]))}</table></section>
         <section><h2>In a sketch</h2><table>${rows([...SKETCH_DRAW.map((t) => [t.key.replace("Shift+", "⇧"), t.label]), ...SKETCH_EDITS.map((t) => [t.key.replace("Shift+", "⇧"), t.label + " (the selection)"]), ["X", "Construction"],
           ...SKETCH_RULES.map((r) => [r.key.replace("Shift+", "⇧"), r.label]), ["Delete", "Delete the selection"], ["0-9 while drawing", "Type a size (Tab: next box, Enter: place)"]])}</table></section>
         <section><h2>View</h2><table>${rows(VIEW_KEYS.map(([k, , l]) => [viewKeyLabel(k), l]))}</table>

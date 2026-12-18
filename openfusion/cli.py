@@ -5,12 +5,16 @@
   openfusion view  part.ofs -o part.html
   openfusion gui   part.ofs [--port 8770]
   openfusion new   part.ofs
+  openfusion inspect part.ofs [--body NAME ...] [--points] [--json] [--no-edges]
+  openfusion render  part.ofs -o view.png [--view iso --view top ...] [--size 480] [--face body:name] [--edge body:name]
+  openfusion mcp [--root DIR] [--http PORT]          # tools for MCP clients and local LLM agents
 """
 from __future__ import annotations
 
 import argparse
 import os
 import pathlib
+import signal
 import sys
 
 TEMPLATE = '''# OpenFusion part. Edit, save, and `openfusion watch` rebuilds it.
@@ -59,9 +63,101 @@ def _quiet_occt():
         pass
 
 
+def _pairs(items, what):
+    out = []
+    for it in items or []:
+        if ":" not in it:
+            raise SystemExit(f"--{what} expects BODY:NAME, got '{it}'")
+        b, n = it.split(":", 1)
+        out.append((b.strip(), n.strip()))
+    return out
+
+
+PROBE = "probe_at_"
+
+
+def _probes(a, ov):
+    """Build the script with one tiny marker per --at reference; return (result, [(ref, frame or error)])."""
+    from .document import Engine
+    src = pathlib.Path(a.script).read_text(encoding="utf-8")
+    refs = list(getattr(a, "at", None) or [])
+    if refs:
+        src += "\n" + "".join(f"{PROBE}{k} = sphere(r=0.001, at={r})\n" for k, r in enumerate(refs))
+    res = Engine().run_source(src, ov, path=os.path.abspath(a.script)) if refs else Engine().run_file(a.script, ov)
+    found = []
+    for k, r in enumerate(refs):
+        b = res.bodies.get(f"{PROBE}{k}")
+        if b is not None and b.shape is not None:
+            found.append((r, b.frame))
+        else:
+            msg = next((x.message for x in res.results if x.name == f"{PROBE}{k}"), "") or "did not resolve"
+            found.append((r, msg))
+        res.bodies.pop(f"{PROBE}{k}", None)
+    res.results[:] = [x for x in res.results if not x.name.startswith(PROBE)]
+    return res, found
+
+
+def _inspect_or_render(a, ov):
+    res, probes = _probes(a, ov)
+    if res.script_error:
+        print(res.report())
+        return 1
+    for ref, fr in probes:
+        if isinstance(fr, str):
+            print(f"at {ref}: {fr}")
+        else:
+            v = lambda p: "(" + ", ".join(f"{round(float(x), 4) + 0:g}" for x in p) + ")"
+            print(f"at {ref}: origin {v(fr.origin)}  x {v(fr.x)}  y {v(fr.y)}  z {v(fr.z)}")
+    if a.cmd == "inspect":
+        import json
+        from .modelinfo import format_text, inspect_model
+        info = inspect_model(res, bodies=a.body, points=a.points, faces=not a.no_faces, edges=not a.no_edges)
+        print(json.dumps(info, indent=1) if a.json else format_text(info))
+        return 0 if res.ok else 1
+    from .render import render_png
+    pts = [fr.origin for _, fr in probes if not isinstance(fr, str)]
+    for p in a.point or []:
+        try:
+            pts.append([float(x) for x in p.split(",")])
+        except ValueError:
+            raise SystemExit(f"--point expects X,Y,Z, got '{p}'")
+    known = {b.id for b in res.bodies.values()}
+    for b, n in _pairs(a.face, "face") + _pairs(a.edge, "edge"):
+        if b not in known:
+            raise SystemExit(f"no body '{b}' (bodies: {', '.join(sorted(known))})")
+    for b, n in _pairs(a.face, "face"):
+        if not res.bodies[b].faces_named(n):
+            raise SystemExit(f"{b} has no face '{n}' (see: openfusion inspect {a.script} --body {b})")
+    from .body import NameError_
+    for b, n in _pairs(a.edge, "edge"):
+        try:
+            found = res.bodies[b].edges_named(n)
+        except NameError_ as e:
+            raise SystemExit(str(e))
+        if not found:
+            raise SystemExit(f"{b} has no edge '{n}' (see: openfusion inspect {a.script} --body {b})")
+    views = a.view or ["iso", "front", "top", "right"]
+    try:
+        png = render_png(res, views=views, size=a.size, bodies=a.body, highlight_faces=_pairs(a.face, "face"),
+                         highlight_edges=_pairs(a.edge, "edge"), points=pts)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    pathlib.Path(a.output).write_bytes(png)
+    print(res.summary())
+    print(f"Wrote {a.output} ({', '.join(views)})")
+    return 0 if res.ok else 1
+
+
 def main(argv=None):
+    if argv is None and hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)       # `openfusion inspect ... | head` just stops
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args[:1] == ["mcp"]:                    # (its own options; stdout belongs to the protocol)
+        from .mcp_server import main as mcp_main
+        return mcp_main(args[1:])
     ap = argparse.ArgumentParser(prog="openfusion", description="Parametric, anchor-based modeling for 3D printing.")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("mcp", help="serve build, inspect and render to MCP clients (local LLM tools, Claude...): openfusion mcp --help")
     b = sub.add_parser("build", help="build a script, print the timeline report, export files")
     b.add_argument("script")
     b.add_argument("--set", action="append", metavar="NAME=VALUE", help="override a parameter (repeatable)")
@@ -88,6 +184,26 @@ def main(argv=None):
     ap_.add_argument("script", nargs="?")
     n = sub.add_parser("new", help="create a starter script")
     n.add_argument("script")
+    i = sub.add_parser("inspect", help="list every body's faces, edges and named points, with the names to use in a script")
+    i.add_argument("script")
+    i.add_argument("--body", action="append", metavar="NAME", help="only this body (repeatable); also shows sketches and removed bodies")
+    i.add_argument("--points", action="store_true", help="also list the named points of every flat face (corners, arc centres, holes...)")
+    i.add_argument("--no-faces", action="store_true")
+    i.add_argument("--no-edges", action="store_true")
+    i.add_argument("--json", action="store_true", help="print JSON instead of text")
+    i.add_argument("--at", action="append", metavar="REF", help='where a reference lands, e.g. --at \'plate.face("+Z").corner("+X+Y")\' (repeatable)')
+    i.add_argument("--set", action="append", metavar="NAME=VALUE")
+    rd = sub.add_parser("render", help="write a PNG of the model from one or more directions (no browser needed)")
+    rd.add_argument("script")
+    rd.add_argument("-o", "--output", required=True, help="the .png to write")
+    rd.add_argument("--view", action="append", help="iso, iso_back, iso_below, front, back, left, right, top, bottom (repeatable; default: iso, front, top, right)")
+    rd.add_argument("--size", type=int, default=480, help="pixels per view (default 480)")
+    rd.add_argument("--body", action="append", metavar="NAME", help="draw only this body (repeatable)")
+    rd.add_argument("--face", action="append", metavar="BODY:FACE", help="paint a face orange, e.g. plate:+Z (repeatable)")
+    rd.add_argument("--edge", action="append", metavar="BODY:EDGE", help="draw an edge thick orange, e.g. plate:+X+Z (repeatable)")
+    rd.add_argument("--point", action="append", metavar="X,Y,Z", help="mark a point red (repeatable)")
+    rd.add_argument("--at", action="append", metavar="REF", help="mark where a reference lands, e.g. 'plate.face(\"+Z\").corner(\"+X+Y\")' (repeatable)")
+    rd.add_argument("--set", action="append", metavar="NAME=VALUE")
     a = ap.parse_args(argv)
     _quiet_occt()
 
@@ -107,6 +223,8 @@ def main(argv=None):
     if not os.path.exists(a.script):
         raise SystemExit(f"no such file: {a.script}")
     ov = _overrides(getattr(a, "set", None))
+    if a.cmd in ("inspect", "render"):
+        return _inspect_or_render(a, ov)
     bad = [o for o in (getattr(a, "output", None) or []) if a.cmd == "build"
            and not o.lower().endswith((".stl", ".3mf", ".step", ".stp"))]
     if bad:
@@ -158,7 +276,7 @@ def main(argv=None):
         for path, bs in targets:
             if a.each:
                 stem, _, ext = out.rpartition(".")
-                path = f"{stem}-{bs[0].id}.{ext}"
+                path = f"{stem}-{bs[0].id.replace('/', '.')}.{ext}"      # (a component's part: engine.bell)
             k = export(bs, path, a.tolerance, only_solid=not a.body)
             print(f"Wrote {path} ({k} {'triangles' if path.lower().endswith('.stl') else 'bodies'})")
     return 0 if res.ok or a.body else 1

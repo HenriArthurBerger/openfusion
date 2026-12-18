@@ -109,7 +109,11 @@ def test_a_split_face_keeps_its_piece_number_when_another_piece_splits():
     r = build(src.format(x=0, more=more))
     assert np.allclose(r.bodies["plate"].anchor("right_top2").origin, first)
     labels = set(r.bodies["plate"].face_labels())
-    assert {"+Z#0", "+Z#1", "+Z#2"} <= labels
+    # named by the slots' walls they border; the old numbers still find each one
+    assert {"+Z[slot.-X][slot2.-X]", "+Z[slot.-X][slot2.+X]", "+Z[slot.+X]"} <= labels, labels
+    p = r.bodies["plate"]
+    assert p.faces_named("+Z#1") == p.faces_named("+Z[slot.+X]")
+    assert {id(x) for k in (0, 2) for x in p.faces_named(f"+Z#{k}")} == {id(x) for x in p.faces_named("+Z[slot.-X]")}
 
 
 def test_outer_edges_skip_islands_left_by_engraving():

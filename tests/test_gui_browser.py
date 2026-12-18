@@ -1099,7 +1099,7 @@ def test_move_tool_takes_several_bodies_and_copies(page):
     pg.evaluate("() => window.ofApp.dialog.takeBody('bump')")
     assert pg.input_value('#dialog [data-key="body"]') == "[plate, post]"
     # a copy, 60 along world X: the originals stay, two copies appear
-    pg.select_option('#dialog select[data-key="copy"]', "True")
+    pg.check('#dialog input[type="checkbox"][data-key="copy"]')
     pg.select_option('#dialog select[data-key="frame"]', "world")
     pg.fill('#dialog [data-key="dx"]', "60")
     pg.press('#dialog [data-key="dx"]', "Tab")
@@ -1122,4 +1122,46 @@ def test_move_tool_takes_several_bodies_and_copies(page):
     pg.click("#dlg-ok")
     pg.wait_for_function("document.getElementById('dialog').hidden")
     assert "move(body=bump, dz=5)" in f.read_text()
+    assert not errors, errors
+
+
+def test_move_is_one_dialog_with_two_tabs(page):
+    pg, f, errors = page
+    src = START + 'post = cylinder(r=3, h=12, at=world.point(40, 0, 0))\n'
+    pg.evaluate("(t) => window.ofApp.action('/api/script', {text: t})", src)
+    pg.wait_for_function("window.ofApp.vp.body('post')")
+    # the toolbar has one Move; point to point is a tab of it
+    assert pg.locator('[data-tool="move_p2p"]').count() == 0
+    pg.evaluate("""() => { const a = window.ofApp;
+        a.selection = [{kind: 'body', body: 'post', ref: 'post', key: 'body:post'}]; a.openTool('move'); }""")
+    pg.wait_for_selector('#dialog [data-tab="move_p2p"]')
+    assert pg.get_attribute('#dialog [data-tab="move"]', "aria-selected") == "true"
+    pg.check('#dialog input[data-key="copy"]')
+    pg.wait_for_function("document.getElementById('dlg-stmt').textContent.includes('copy=True')")
+    # point to point keeps the bodies and the copy tick
+    pg.click('#dialog [data-tab="move_p2p"]')
+    pg.wait_for_selector('#dialog [data-tab="move_p2p"][aria-selected="true"]')
+    assert pg.input_value('#dialog [data-key="body"]') == "post"
+    assert pg.is_checked('#dialog input[data-key="copy"]')
+    pg.evaluate("""() => { const d = window.ofApp.dialog;
+        d.setSlot('point', 'post.anchor("origin")'); d.setSlot('to', 'world.point(0, 60, 0)'); }""")
+    pg.wait_for_function("document.getElementById('dlg-stmt').textContent.includes('to=world.point(0, 60, 0)')")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("document.getElementById('dialog').hidden && window.ofApp.vp.body('copy1')")
+    text = f.read_text()
+    assert 'copy1 = move(body=post, to=world.point(0, 60, 0), point=post.anchor("origin"), copy=True)' in text, text
+    # editing it opens on its tab; switching tab while editing turns that step into a slide
+    pg.evaluate("() => window.ofApp.editFeature('copy1')")
+    pg.wait_for_selector('#dialog [data-tab="move_p2p"][aria-selected="true"]')
+    pg.click('#dialog [data-tab="move"]')
+    pg.wait_for_selector('#dialog [data-tab="move"][aria-selected="true"]')
+    assert pg.is_checked('#dialog input[data-key="copy"]')
+    pg.fill('#dialog [data-key="dy"]', "30")
+    pg.press('#dialog [data-key="dy"]', "Tab")
+    pg.wait_for_function("document.getElementById('dlg-stmt').textContent.includes('dy=30')")
+    stmt = pg.inner_text("#dlg-stmt")
+    assert "to=" not in stmt and "point=" not in stmt and "copy=True" in stmt, stmt
+    pg.click("#dlg-ok")
+    pg.wait_for_function("document.getElementById('dialog').hidden")
+    assert "copy1 = move(body=post, copy=True, dy=30)" in f.read_text(), f.read_text()
     assert not errors, errors

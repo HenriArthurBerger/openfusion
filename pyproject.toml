@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openfusion"
-version = "0.12.0"
+version = "0.15.1"
 description = "Parametric, anchor-based solid modeling for 3D printing, on OpenCASCADE."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -21,8 +21,9 @@ app = ["pywebview==6.2.1"]       # the desktop window (macOS: WKWebView through 
 openfusion = "openfusion.cli:main"
 openfusion-app = "openfusion.app:main"
 
-[tool.setuptools]
-packages = ["openfusion", "openfusion.viewer", "openfusion.gui"]
+[tool.setuptools.packages.find]
+# (finding them, data folders like gui/static count as packages too: no "would be ignored" warnings)
+include = ["openfusion*"]
 
 [tool.setuptools.package-data]
 "openfusion.viewer" = ["viewer.html", "vendor/*"]

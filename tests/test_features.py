@@ -231,12 +231,12 @@ def wall_probes(before, after, t, skip=(), n=4):
     from OCP.TopExp import TopExp_Explorer
     from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Pnt2d
     skin = TopExp_Explorer(before.shape, TopAbs_SHELL).Current()
-    holes = [f for f, nm in before.face_names if nm.label(before.id) in skip]
+    holes = [f for name in skip for f in before.faces_named(name)]
     ray = IntCurvesFace_ShapeIntersector()
     ray.Load(after.shape, 1e-7)
     bad, n_ok = [], 0
     for f, nm in before.face_names:
-        if nm.label(before.id) in skip:
+        if any(f.IsSame(h) for h in holes):
             continue
         a = BRepAdaptor_Surface(f)
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)

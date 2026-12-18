@@ -15,8 +15,9 @@ from .ops import (box, chamfer, combine, cone, coil, copy, cut, extrude, fillet,
                   set_anchor, set_role, sphere, split, torus, cylinder,
                   profile, revolve, loft, sweep, shell, draft, sketch, hole, thread, text, plane, axis, import_file, gear)
 from .refs import edge_between, world
+from .component import component
 
-__version__ = "0.12.0"
+__version__ = "0.15.1"
 
 # ---------------------------------------------------------------- units
 mm = 1.0
@@ -75,4 +76,5 @@ __all__ = [
     "combine", "join", "cut", "intersect", "fillet", "chamfer", "extrude", "split",
     "set_anchor", "set_role", "remove",
     "profile", "revolve", "loft", "sweep", "shell", "draft", "sketch", "hole", "thread", "text", "plane", "axis", "import_file", "gear",
+    "component",
 ]

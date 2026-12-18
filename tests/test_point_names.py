@@ -127,7 +127,7 @@ def test_naming_the_numbered_points_keeps_the_part_exactly_as_it_was():
     assert n == 10
     assert ".corner(" in text and not any(f".{k}({d})" in text for k in ("corner", "arc") for d in range(5))
     assert 'pattern_rect1[1].face("+Z").corner("chamfer2(-X+Y)|-X")' in text      # the expression stays as written
-    assert 'body2.face("body4.-Z").arc("body4.side#0")' in text
+    assert 'body2.face("body4.-Z").arc("body4.side[chamfer1(+X+Y)]")' in text      # (the piece of body4's side beside the chamfer)
     r2 = ok(text)
     for k, b in r.bodies.items():
         assert abs(topo.volume(b.shape) - topo.volume(r2.bodies[k].shape)) < 1e-6, k

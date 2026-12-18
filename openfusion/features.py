@@ -23,7 +23,7 @@ from OCP.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from . import topo
 from .body import Body, FaceName, NameError_, _iter_list, propagate_names, unify_faces
 from .geom import Frame, unit
-from .ops import FixedDesign, _boolean, _creation_frame, _is_line_ref, _record, _single_solid, ref_line
+from .ops import FixedDesign, _boolean, _report_boolean, _creation_frame, _is_line_ref, _record, _single_solid, ref_line
 from .refs import FaceRef, FrameRef, Handle, RefError
 
 
@@ -104,7 +104,23 @@ def _profile(ctx, points=None, rect=None, r=None, at=None, origin="corner", clos
         frames["start"] = fr.frame_to_local(Frame.make(a, side(b - a), unit(b - a)))
         frames["end"] = fr.frame_to_local(Frame.make(z, side(z - y), unit(z - y)))
         frames["center"] = fr.frame_to_local(Frame.make(np.mean([w(*p) for p in pts2], axis=0), fr.x, fr.z))
-    params = (("points", tuple(pts2) if pts2 else None), ("r", r), ("closed", closed))
+    # its edges have names, so what is built from it can name its faces after them (an extrude's
+    # "side(+X)", a loft's "side(e2)"): a rectangle's sides by direction in the profile's own
+    # plane (-Y, +X, +Y, -X), a polygon's edge i from point i to the next as "e<i>", a circle "rim"
+    from OCP.BRepTools import BRepTools_WireExplorer
+    wire_edges = []
+    ex = BRepTools_WireExplorer(wire)
+    while ex.More():
+        wire_edges.append(ex.Current())
+        ex.Next()
+    if r is not None:
+        enames = ["rim"] * len(wire_edges)
+    elif rect is not None:
+        enames = ["-Y", "+X", "+Y", "-X"]
+    else:
+        enames = [f"e{i}" for i in range(len(wire_edges))]
+    edges = tuple((e, n) for e, n in zip(wire_edges, enames))
+    params = (("points", tuple(pts2) if pts2 else None), ("r", r), ("closed", closed), ("edges", edges))
     ctx.put(Body(id=ctx.fid, shape=shape, frame=fr, face_names=names, design=ProfileDesign(frames),
                  kind="profile", role="reference", params=params, history=(ctx.fid,)))
 
@@ -321,12 +337,13 @@ def _finish(ctx, shape, names, frame, design, kind, op, target, default_target):
         raise ValueError(f"op='{op}' needs target=<body> (the profile does not belong to a solid)")
     tool = Body(id=f"{ctx.fid}#tool", shape=shape, frame=frame, face_names=tuple(names), design=design)
     algo = _boolean(op, t, [tool], ctx.fid)
+    _report_boolean(ctx, op, algo)
     res, n = _single_solid(algo.Shape())
     if n == 0:
         raise RuntimeError(f"{kind} {op} left no solid")
     if n > 1:
         ctx.warn(f"result has {n} separate solids")
-    nm = propagate_names(algo, list(t.face_names) + list(names), res, t.frame, t.id)
+    nm = propagate_names(algo, list(t.face_names) + list(names), res, t.frame, t.id, own=len(t.face_names))
     if n == 1:
         res, nm = unify_faces(res, nm, t.frame, t.id)
     ctx.put(t.evolve(shape=res, face_names=nm, touched_by=ctx.fid))
@@ -444,11 +461,110 @@ def _loft(ctx, sections, ruled=False, op="new", target=None):
     x = resolved[0][1].x - np.dot(resolved[0][1].x, z) * z
     frame = Frame.make(c0, x if np.linalg.norm(x) > 1e-6 else (1, 0, 0), z)
     named, used = _cap_names(mk, shape, ctx.fid)
+    named, used = _loft_side_names(ctx, mk, wires, secs, resolved, shape, named, used)
     names = _name_rest(shape, named, used, ctx.fid, frame)
+    if ruled:
+        shape, names = _flatten_planar_faces(shape, names)
     design = FixedDesign({"start": Frame.make((0, 0, 0), (1, 0, 0), (0, 0, -1)),
                           "end": frame.frame_to_local(Frame.make(c1, frame.x, z))})
     owner = next((o for _, _, o in resolved if o is not None), None)
     _finish(ctx, shape, names, frame, design, "loft", op, target, owner)
+
+
+def _flatten_planar_faces(shape, names):
+    """A ruled loft between straight-sided sections has flat sides, but the kernel makes them
+    as curved patches that happen to be flat. Make them true planes, so they work like any flat
+    face (points, sketches, holes, flat booleans). Kept only if the solid stays sound."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.BRepTools import BRepTools, BRepTools_ReShape
+    from OCP.GeomLib import GeomLib_IsPlanarSurface
+    from OCP.TopAbs import TopAbs_REVERSED
+    rs, changed = BRepTools_ReShape(), []
+    for f in topo.faces(shape):
+        if topo.surface_kind(f) == "plane":
+            continue
+        try:
+            ip = GeomLib_IsPlanarSurface(BRep_Tool.Surface_s(f), 1e-7)
+            if not ip.IsPlanar():
+                continue
+            n_old = topo.face_outward_normal(f)
+            mf = BRepBuilderAPI_MakeFace(ip.Plan(), BRepTools.OuterWire_s(f), True)
+            if not mf.IsDone():
+                continue
+            g = mf.Face()
+            for w in topo.wires(f):
+                if not w.IsSame(BRepTools.OuterWire_s(f)):
+                    mf.Add(w)
+            g = mf.Face()
+            g.Orientation(f.Orientation())
+            if float(np.dot(topo.face_outward_normal(g), n_old)) < 0:
+                g.Reverse()
+            rs.Replace(f, g)
+            changed.append(f)
+        except Exception:
+            continue
+    if not changed:
+        return shape, names
+    new = rs.Apply(shape)
+    sols = topo.solids(new)
+    if len(sols) != 1 or not topo.is_valid(sols[0]) or abs(topo.volume(sols[0]) - topo.volume(shape)) > 1e-6 * max(1.0, topo.volume(shape)):
+        return shape, names
+    new = sols[0]
+    present = topo.ShapeDict()
+    for f in topo.faces(new):
+        present[f] = f
+    out = []
+    for f, n in names:
+        g = present.canonical(rs.Value(f))
+        if g is not None:
+            out.append((g, n))
+    if len(out) != len(names):
+        return shape, names
+    return new, tuple(out)
+
+
+def _loft_side_names(ctx, mk, wires, secs, resolved, shape, named, used):
+    """A loft's side faces, named after the section edge they start from: 'side(+X)' between
+    two sections, 'side(+X)#k' for the k-th span (from section k to k+1) of a longer loft."""
+    spans = len(wires) - 1
+    present = topo.ShapeDict()
+    for f in topo.faces(shape):
+        present[f] = f
+    taken = used                 # (a ShapeSet: faces already named)
+    out = list(named)
+    for i in range(spans):
+        sec, (face, _, _) = secs[i], resolved[i]
+        body = None
+        if isinstance(sec, Handle):
+            body = ctx.body(sec, allow_removed=True)
+        elif isinstance(sec, FaceRef):
+            body = sec.resolve(ctx)[0]
+        if body is None:
+            continue
+        efmap = topo.edge_face_map(body.shape) if body.kind != "profile" else None
+        orig = [(e, topo.edge_midpoint(e)) for e in topo.edges(face)]
+        for e in topo.edges(wires[i]):
+            try:
+                g = mk.GeneratedFace(e)
+            except Exception:
+                continue
+            if g is None or g.IsNull():
+                continue
+            f = present.canonical(g)
+            if f is None or taken.get(f):
+                continue
+            mid = topo.edge_midpoint(e)
+            src = min(orig, key=lambda t: float(np.linalg.norm(t[1] - mid)), default=None)
+            if src is None or float(np.linalg.norm(src[1] - mid)) > 1e-4:
+                continue
+            lbl = body.edge_label(src[0], efmap)
+            if lbl.startswith("seam("):
+                continue
+            taken.add(f)
+            out.append((f, FaceName(ctx.fid, f"side({lbl})", i, ((i,),)) if spans > 1
+                        else FaceName(ctx.fid, f"side({lbl})")))
+    return out, taken
 
 
 def _g1_closed(edges):
@@ -906,7 +1022,8 @@ def _kernel_shell(ctx, b, t, open_faces, direction, tries, v0, area, freeform):
         shape, nsol = _single_solid(algo.Shape())
         if nsol == 0 or not topo.is_valid(shape):
             return None
-        names = propagate_names(algo, list(outer.face_names) + list(inner.face_names), shape, b.frame, b.id)
+        names = propagate_names(algo, list(outer.face_names) + list(inner.face_names), shape, b.frame, b.id,
+                                own=len(outer.face_names))
         if direction == "inside" and abs(topo.volume(shape) - topo.volume(b.shape)) < 1e-9:
             return None
     return shape, names

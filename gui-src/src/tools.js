@@ -32,7 +32,7 @@ export const GROUPS = [
     "gear", "profile_line", "profile_rect", "profile_circle", "import_file"] },
   { id: "form", label: "Form", main: ["revolve", "loft", "sweep"], tools: ["revolve", "loft", "sweep", "extrude"] },
   { id: "modify", label: "Modify", main: ["extrude", "hole", "fillet", "shell", "combine"], tools: ["extrude", "hole", "thread", "fillet", "chamfer", "shell", "draft", "combine", "split", "scale"] },
-  { id: "position", label: "Position", main: ["move", "place"], tools: ["move", "move_p2p", "place", "rotate", "place_on_bed"] },
+  { id: "position", label: "Position", main: ["move", "place"], tools: ["move", "place", "rotate", "place_on_bed"] },   // (point to point is a tab of Move)
   { id: "pattern", label: "Pattern", main: ["pattern_rect", "mirror"], tools: ["pattern_rect", "pattern_circ", "mirror", "copy"] },
   { id: "construct", label: "Construct", main: ["plane", "axis"], tools: ["plane", "plane_edge", "midplane", "plane_tangent", "axis"] },
   { id: "inspect", label: "Inspect", main: ["measure", "section"], tools: ["measure", "section", "set_anchor"] },
@@ -41,6 +41,9 @@ export const GROUPS = [
 // Tools whose subject is a whole body: a selected face or edge counts as its body.
 export const BODY_TOOLS = new Set(["move", "rotate", "place_on_bed", "pattern_rect", "pattern_circ", "mirror", "copy",
   "scale", "combine", "split", "set_anchor", "shell"]);
+
+// one Move dialog, two ways to say where: tabs switch between them, keeping the bodies and Copy
+const MOVE_TABS = [["move", "Arrows & turns"], ["move_p2p", "Point to point"]];
 
 export const TOOLS = {
   box: { label: "Box", key: "B", op: "box", size: { kind: "rect", x: "length", y: "width" }, height: "height",
@@ -131,10 +134,10 @@ export const TOOLS = {
       { key: "faces", label: "Faces", kind: "faces", required: true },
       { key: "angle", label: "Angle", kind: "num", unit: "°", def: "3", flip: true }, { key: "body", label: "Body", kind: "body", hidden: true }] },
 
-  move: { label: "Move", key: "M", op: "move", gizmo: true,
-    help: "Click the bodies to move (click again to take one out; Shift-select several before opening Move), then drag the arrows to slide and the rings to turn, or type values. Turns happen about the pivot. Copy leaves the originals and moves copies.",
+  move: { label: "Move", key: "M", op: "move", gizmo: true, tabs: MOVE_TABS,
+    help: "Click the bodies to move (click again to take one out; Shift-select several before opening Move), then drag the arrows to slide and the rings to turn, or type values. Turns happen about the pivot.",
     fields: [{ key: "body", label: "Bodies", kind: "bodies", bare: true, required: true },
-      { key: "copy", label: "Result", kind: "choice", options: [["False", "Move"], ["True", "Copy (keep the originals)"]], def: "False", raw: ["False", "True"] },
+      { key: "copy", label: "Keep the original (move a copy)", kind: "check", def: "False" },
       { key: "dx", label: "X", kind: "num" },
       { key: "dy", label: "Y", kind: "num" }, { key: "dz", label: "Z", kind: "num" },
       { key: "rx", label: "Turn X", kind: "num", unit: "°" }, { key: "ry", label: "Turn Y", kind: "num", unit: "°" },
@@ -142,12 +145,12 @@ export const TOOLS = {
       { key: "pivot", label: "Pivot", kind: "anchor", placeholder: "body origin (Pick to set)", noAuto: true },
       { key: "frame", label: "Axes", kind: "choice", options: [["local", "Body (local)"], ["world", "World"]], def: "local" },
       { key: "along", label: "Axes from", kind: "anchor", placeholder: "an anchor's axes (optional)", noAuto: true }] },
-  move_p2p: { label: "Point to point", key: "Shift+M", op: "move",
+  move_p2p: { label: "Move", helpLabel: "Move point to point", key: "Shift+M", op: "move", tabs: MOVE_TABS,
     help: "Click a point on the body that moves, then where it goes. The body slides; it does not turn (Place aligns faces).",
     fields: [{ key: "point", label: "From", kind: "anchor", required: true, setsBody: true, placeholder: "a point on the moving body" },
       { key: "to", label: "To", kind: "anchor", required: true, placeholder: "target point" },
       { key: "body", label: "Bodies", kind: "bodies", bare: true, required: true },
-      { key: "copy", label: "Result", kind: "choice", options: [["False", "Move"], ["True", "Copy (keep the originals)"]], def: "False", raw: ["False", "True"] },
+      { key: "copy", label: "Keep the original (move a copy)", kind: "check", def: "False" },
       { key: "dx", label: "Extra X", kind: "num" }, { key: "dy", label: "Extra Y", kind: "num" }, { key: "dz", label: "Extra Z", kind: "num" }] },
   place: { label: "Place", key: "J", op: "place",
     help: "Click the anchor on the part that moves, then where it goes. Tab cycles snap points on a face.",
