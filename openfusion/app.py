@@ -1,13 +1,14 @@
 """OpenFusion as a desktop app: the modeling GUI in its own native window.
 
-    python -m openfusion.app [part.ofs]
+    python -m openfusion.app [part.ofs ... | folder]
 
 The engine runs the same local server as `openfusion gui`; a pywebview window
 (WKWebView on macOS, GTK or Qt on Linux) shows it. Without a part it opens on
-the start screen. Parts open in tabs, as in the browser. The app adds what a
-browser tab can't do: native Open/Save dialogs (the page's own file browser
-stands in where the window system has none), a File menu, exports saved where
-you choose, and opening .ofs files from Finder.
+the start screen; with a folder, the Open dialog starts there. Parts open in
+tabs, as in the browser. The app adds what a browser tab can't do: native
+Open/Save dialogs (the page's own file browser stands in where the window
+system has none), a File menu, exports saved where you choose, and opening
+.ofs files from Finder.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import subprocess
 import sys
 import threading
 
-from .gui.server import make_handler, watch_forever
+from .gui.server import make_handler, open_paths, watch_forever
 from .gui.workspace import Host, NoDialog, Workspace, default_parts_dir, default_support_dir
 
 PORTS = range(47820, 47840)      # a stable port keeps the page's saved preferences between launches
@@ -227,12 +228,10 @@ def main(argv=None, exit_process=True):
     ws = Workspace(support_dir=support)
     host = WebviewHost(ws)
     ws.host = host
-    for a in argv:                               # `open -a OpenFusion part.ofs` or a dev launch
-        if a.lower().endswith(".ofs") and os.path.isfile(a):
-            try:
-                ws.open(a)
-            except Exception as e:
-                print("could not open", a, e, flush=True)
+    for p in open_paths(ws, argv, strict=False):  # `open -a OpenFusion part.ofs`, `openfusion app ~/parts`
+        ws._remember(p)
+    if ws.start_dir:
+        host.last_dir = ws.start_dir             # a folder given: the Open dialog starts there
 
     port = _free_port()
     srv = LocalServer(("127.0.0.1", port), make_handler(ws))

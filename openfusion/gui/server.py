@@ -760,22 +760,61 @@ def watch_forever(ws):
     threading.Thread(target=loop, daemon=True).start()
 
 
-def make_server(path: str, port: int = 8770, support_dir=None):
-    """The GUI server, starting with one part open (more open as tabs), not yet serving
-    (port 0 picks a free port)."""
+def open_paths(ws, paths, strict=True) -> list:
+    """What `openfusion gui` / `openfusion app` were started with: each .ofs part opens in a
+    tab, and a folder becomes where Open starts. strict: a missing or non-.ofs path stops the
+    launch with a message (the app skips it instead). Returns the parts opened."""
+    opened = []
+    for a in [paths] if isinstance(paths, str) else (paths or []):
+        p = os.path.abspath(os.path.expanduser(str(a)))
+        if os.path.isdir(p):
+            ws.start_dir = p
+            continue
+        problem = (f"no such file: {a} (make one with: openfusion new {a})" if not os.path.exists(p)
+                   else f"not an OpenFusion part (.ofs): {a}" if not p.lower().endswith(".ofs") else None)
+        if problem is None:
+            try:
+                ws.open(p, remember=False)
+                opened.append(p)
+                continue
+            except (se.EditError, OSError) as e:
+                problem = f"{a}: {e}"
+        if strict:
+            raise SystemExit(problem)
+        print("could not open", problem, flush=True)
+    return opened
+
+
+def _bind(ws, port: int):
+    """The server on `port`, or the next free one of the 20 after it when another OpenFusion
+    (or anything else) already has it. Port 0 picks any free port."""
+    tries = [port] if port == 0 else range(port, min(port + 20, 65536))
+    for p in tries:
+        try:
+            return LocalServer(("127.0.0.1", p), make_handler(ws))
+        except OSError:
+            if p == tries[-1]:
+                raise
+
+
+def make_server(paths=None, port: int = 8770, support_dir=None):
+    """The GUI server with the given parts open in tabs (none: the start screen; a folder:
+    Open starts there), not yet serving (port 0 picks a free port)."""
     from .workspace import Workspace
-    if not os.path.exists(path):
-        raise SystemExit(f"no such file: {path}")
-    ws = Workspace(Session(path), support_dir=support_dir)
-    return LocalServer(("127.0.0.1", port), make_handler(ws)), ws
+    ws = Workspace(support_dir=support_dir)
+    open_paths(ws, paths)
+    return _bind(ws, port), ws
 
 
-def serve(path: str, port: int = 8770, open_browser: bool = True):
-    srv, ws = make_server(path, port)
-    ws._remember(ws.session.path)          # File › Open recent lists it next time
+def serve(paths=None, port: int = 8770, open_browser: bool = True):
+    srv, ws = make_server(paths, port)
+    for s in ws.docs:
+        ws._remember(s.path)               # File › Open recent lists them next time
     watch_forever(ws)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    print(f"OpenFusion GUI: {url}\nEditing {ws.session.path} (Ctrl+C to stop)", flush=True)
+    what = (", ".join(s.path for s in ws.docs) if ws.docs
+            else f"the start screen; Open starts in {ws.start_dir}" if ws.start_dir else "the start screen")
+    print(f"OpenFusion GUI: {url}\nShowing {what} (Ctrl+C to stop)", flush=True)
     if open_browser:
         import webbrowser
         webbrowser.open(url)

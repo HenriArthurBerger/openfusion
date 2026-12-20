@@ -116,6 +116,7 @@ class Workspace:
         self.active = None             # the tab the page shows
         self._next_id = 1
         self.generation = 0            # bumps when the tabs or the active tab change, so the page notices
+        self.start_dir = None          # a folder named at launch: Open starts there
         if session is not None:
             self._add(session)
             self.generation = 1
@@ -234,8 +235,11 @@ class Workspace:
             raise se.EditError(f"{os.path.basename(path)} is too big to be a part script")
         with self.lock:
             s = self.find_open(path)
-            if s is None:
-                s = self._add(Session(path))
+        if s is None:
+            built = Session(path)          # built outside the lock: a big part takes minutes, other tabs carry on
+            with self.lock:
+                s = self.find_open(path) or self._add(built)
+        with self.lock:
             self.active = s
             self.generation += 1
         if remember:
@@ -351,6 +355,8 @@ class Workspace:
             folder = clean_path(path, "folder")
         elif self.session is not None:
             folder = os.path.dirname(self.session.path)
+        elif self.start_dir and os.path.isdir(self.start_dir):
+            folder = self.start_dir
         elif self.parts_dir.is_dir():
             folder = str(self.parts_dir)
         else:
@@ -500,7 +506,8 @@ class Workspace:
         s = s or self.session
         info = {"app": self.app, "generation": self.generation, "tabs": self.tabs()}
         if s is None:
-            return {**info, "version": self.version(), "start": True, "recent": self.recent(), "examples": self.examples()}
+            return {**info, "version": self.version(), "start": True, "recent": self.recent(), "examples": self.examples(),
+                    "start_dir": self.start_dir}
         return {**s.state(), **info, "doc": s.doc_id, "active": s is self.active, "version": self.version()}
 
     def _dialog(self, fn, *a):

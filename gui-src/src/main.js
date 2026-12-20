@@ -74,12 +74,25 @@ class App {
   async refresh(first = false) { this.setState(await get("/api/state"), first); }
 
   async poll() {
+    if (this.polling) return;        // one at a time: a busy server mustn't pile up requests
+    this.polling = true;
     try {
       const v = await get("/api/version");
       // a different document always reloads; edits to the same one wait for an open tool to finish
       const otherDoc = String(v.version).split(":")[0] !== String(this.version).split(":")[0];
-      if (v.version !== this.version && (!this.dialog || otherDoc)) await this.refresh();
-    } catch (e) { this.banner("Lost the connection to openfusion gui. Is it still running?", true); }
+      if ((v.version !== this.version && (!this.dialog || otherDoc)) || this.lost) { this.lost = false; await this.refresh(); }
+    } catch (e) {
+      this.lost = true;
+      // building a big part keeps the engine busy; it answers again when the model is built
+      if (this.building) this.banner(`Building ${this.building}… OpenFusion answers again when the model is built (a big part can take a few minutes).`);
+      else this.banner("Lost the connection to openfusion gui. Is it still running?", true);
+    } finally { this.polling = false; }
+  }
+
+  // name: what's being opened (the poll's message while the engine is busy building it)
+  async whileBuilding(name, work) {
+    this.building = name;
+    try { return await work(); } finally { this.building = null; }
   }
 
   setState(st, first = false) {
@@ -87,7 +100,14 @@ class App {
     this.version = st.version;
     document.body.classList.toggle("in-app", !!st.app);
     this.tabs = st.tabs || [];
-    if (st.start) { this.stashTab(); this.docId = null; setDoc(null); this.state = st; this.showStart(st); this.renderTabs(); return; }
+    if (st.start) {
+      this.stashTab(); this.docId = null; setDoc(null); this.state = st; this.showStart(st); this.renderTabs();
+      if (st.start_dir && !this.startBrowsed) {      // launched with a folder: show its parts straight away
+        this.startBrowsed = true;
+        if (st.app) this.fileAction("open"); else this.browse("open", st.start_dir);
+      }
+      return;
+    }
     $("start").hidden = true;
     if (!this.askedNav && !loadNav()) { this.askedNav = true; setTimeout(() => this.openSettings(true), 0); }   // once, on first start
     let restore = null, switched = false;
@@ -174,8 +194,10 @@ class App {
 
   async fileAction(act, body = {}) {
     this.closeMenus();
+    const opening = (act === "open" && body.path) ? body.path.split(/[\\/]/).pop() : act === "example" ? body.name : null;
+    if (opening) toast(`Building ${opening}… a big part can take a few minutes; its tab opens when it's built.`);
     try {
-      const out = await post("/api/file/" + act, body);
+      const out = opening ? await this.whileBuilding(opening, () => post("/api/file/" + act, body)) : await post("/api/file/" + act, body);
       if (out.browse) { this.browse(out.browse); return out; }     // the app has no native dialog here
       if (out.cancelled) return out;
       await this.refresh();
@@ -191,10 +213,10 @@ class App {
     return this.state.app ? this.fileAction("save_as", { choose: true, open: true }) : this.browse("save_as");
   }
 
-  browse(mode) {
+  browse(mode, path = null) {
     this.closeMenus(); this.closeDocs(); this.closeFiles();
     const name = mode === "save_as" && this.openFile ? this.openFile.split(/[\\/]/).pop().replace(/\.ofs$/i, "") + " copy" : "";
-    this.files = new FileBrowser(this, mode, { name });
+    this.files = new FileBrowser(this, mode, { name, path });
   }
 
   closeFiles() { if (this.files) { this.files.close(); this.files = null; } }

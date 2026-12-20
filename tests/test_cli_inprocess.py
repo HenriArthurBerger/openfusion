@@ -84,15 +84,34 @@ def test_new_and_view(tmp_path, capsys):
 
 def test_gui_watch_and_app_hand_over_to_their_servers(part, monkeypatch):
     seen = {}
-    monkeypatch.setattr("openfusion.gui.server.serve", lambda path, port, open_browser: seen.update(gui=(path, port, open_browser)))
+    monkeypatch.setattr("openfusion.gui.server.serve", lambda paths, port, open_browser: seen.update(gui=(paths, port, open_browser)))
     monkeypatch.setattr("openfusion.viewer.serve", lambda path, port, ov, open_browser: seen.update(watch=(path, port, ov, open_browser)))
     monkeypatch.setattr("openfusion.app.main", lambda argv: seen.update(app=argv))
     assert run("gui", part, "--port", 9000, "--no-browser") == 0
+    assert seen["gui"] == ([str(part)], 9000, False)
+    assert run("gui") == 0 and seen["gui"] == ([], 8770, True)                 # no part: the start screen
     assert run("watch", part, "--set", "w=5") == 0
     assert run("app") == 0 and run("app", part) == 0
-    assert seen["gui"] == (str(part), 9000, False)
     assert seen["watch"] == (str(part), 8765, {"w": 5.0}, True)
     assert seen["app"] == [str(part)]
+
+
+@pytest.mark.skipif(not hasattr(__import__("signal"), "SIGPIPE"), reason="no SIGPIPE here")
+def test_servers_survive_a_dropped_connection(monkeypatch):
+    """`openfusion gui` must not take SIGPIPE's default (die): a browser reload drops connections."""
+    import signal
+    import sys
+
+    from openfusion import cli
+    monkeypatch.setattr("openfusion.gui.server.serve", lambda paths, port, open_browser: None)
+    monkeypatch.setattr(sys, "argv", ["openfusion", "gui", "--no-browser"])
+    before = signal.getsignal(signal.SIGPIPE)
+    try:
+        signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+        assert cli.main() == 0
+        assert signal.getsignal(signal.SIGPIPE) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGPIPE, before)
 
 
 def test_quiet_occt_survives_a_missing_messenger(monkeypatch):

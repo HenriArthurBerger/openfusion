@@ -105,7 +105,7 @@ export class FileBrowser {
           ${d.truncated ? `<li class="dc-empty">This folder has more entries than are shown.</li>` : ""}
         </ul>
       </div>
-      <div class="dc-err" role="status">${esc(this.error)}${saving && !d.writable ? `${this.error ? " · " : ""}You can't save in this folder.` : ""}</div>
+      <div class="dc-err${this.busy ? " fb-busy" : ""}" role="status">${this.busy ? esc(this.busyText) : esc(this.error)}${saving && !d.writable ? `${this.error ? " · " : ""}You can't save in this folder.` : ""}</div>
       <div class="fb-foot">
         ${saving ? `<label class="fb-name">Name <input id="fb-name" value="${esc(this.name)}" spellcheck="false" autocomplete="off" placeholder="part name"><span class="ext">.ofs</span></label>`
           : `<span class="fb-picked">${this.picked.size ? `${this.picked.size === 1 ? esc([...this.picked][0].split(/[\\/]/).pop()) : `${this.picked.size} parts`}` : "Pick a part"}</span>`}
@@ -113,7 +113,7 @@ export class FileBrowser {
         <label class="dc-check fb-hidden"><input type="checkbox" id="fb-hidden" ${this.hidden ? "checked" : ""}> hidden folders</label>
         <span class="fb-gap"></span>
         <button type="button" data-cancel>Cancel</button>
-        <button type="button" class="primary" data-ok ${this.busy ? "disabled" : ""}>${action}</button>
+        <button type="button" class="primary" data-ok ${this.busy ? "disabled" : ""}>${this.busy ? "Working…" : action}</button>
       </div></div>`;
     this.bind();
   }
@@ -149,10 +149,15 @@ export class FileBrowser {
       const i = +b.dataset.i, r = this.rows()[i];
       b.onclick = (e) => {
         if (r.dir) return this.go(r.path);
-        this.cursor = i; this.error = ""; this.pick(i, e.ctrlKey || e.metaKey || e.shiftKey); this.render();
+        const mod = e.ctrlKey || e.metaKey || e.shiftKey;
+        // a double click opens the part; timed here because the first click redraws the rows,
+        // so the browser never sees two clicks on one element
+        const again = !mod && this.lastClick && this.lastClick.i === i && e.timeStamp - this.lastClick.t < 450;
+        this.lastClick = again ? null : { i, t: e.timeStamp };
+        if (again) { this.mode === "open" ? this.open([r.path]) : this.submit(); return; }
+        this.cursor = i; this.error = ""; this.pick(i, mod); this.render();
         const n = q("#fb-name"); if (n) n.focus(); else q(".fb-list").focus();
       };
-      b.ondblclick = () => { if (!r.dir) { this.mode === "open" ? this.open([r.path]) : this.submit(); } };
     });
     list.addEventListener("keydown", (e) => this.listKey(e));
     if (name && this.mode !== "open" && !this.focused) { this.focused = true; name.focus(); name.select(); }
@@ -182,6 +187,7 @@ export class FileBrowser {
   }
 
   async open(paths) {
+    if (this.busy) return;
     if (!paths.length) { this.error = "Pick a part to open"; this.render(); return; }
     await this.run("open", { paths }, paths.length > 1 ? `Opened ${paths.length} parts` : null);
   }
@@ -208,8 +214,13 @@ export class FileBrowser {
 
   async run(act, body, message) {
     this.busy = true; this.error = "";
+    // opening builds the part before its tab appears; a big one can take minutes, so say so
+    this.busyText = act === "open" ? `Building ${(body.paths || []).map((x) => x.split(/[\\/]/).pop()).join(", ")}… a big part can take a few minutes; its tab opens when the model is built.`
+      : "Working…";
+    this.render();
     let out;
-    try { out = await post("/api/file/" + act, body); } catch (e) { this.busy = false; this.error = e.message; this.render(); return; }
+    const send = () => post("/api/file/" + act, body);
+    try { out = act === "open" ? await this.app.whileBuilding(body.paths.map((x) => x.split(/[\\/]/).pop()).join(", "), send) : await send(); } catch (e) { this.busy = false; this.error = e.message; this.render(); return; }
     this.busy = false;
     this.app.closeFiles();
     await this.app.refresh();

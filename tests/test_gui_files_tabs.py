@@ -329,3 +329,60 @@ def test_http_browse_is_only_for_the_app_on_this_computer(http, folder):
     with pytest.raises(urllib.error.HTTPError) as e:
         call("/api/file/browse", {"path": str(folder / "secret.key")})
     assert e.value.code == 400 and "PRIVATE" not in e.value.read().decode()
+
+
+# ---------------------------------------------------------------- launching
+def test_launch_with_nothing_parts_or_a_folder(folder, tmp_path, capsys):
+    from openfusion.gui.server import make_server, open_paths
+    support = tmp_path / "support"
+    srv, w = make_server(None, 0, support_dir=support)                      # nothing: the start screen
+    srv.server_close()
+    assert w.state()["start"] and w.state()["start_dir"] is None
+    srv, w = make_server([str(folder / "alpha.ofs"), str(folder / "Beta.ofs")], 0, support_dir=support)
+    srv.server_close()
+    assert [t["name"] for t in w.tabs()] == ["alpha", "Beta"]                # each part in its own tab
+    assert not (support / "recent.json").exists()                           # tests and tools don't fill the recent list
+    srv, w = make_server([str(folder)], 0, support_dir=support)              # a folder: Open starts there
+    srv.server_close()
+    st = w.state()
+    assert st["start"] and st["start_dir"] == str(folder)
+    assert w.browse()["path"] == str(folder)
+    with pytest.raises(SystemExit, match="openfusion new"):
+        make_server([str(folder / "nope.ofs")], 0, support_dir=support)
+    with pytest.raises(SystemExit, match=r"not an OpenFusion part"):
+        make_server([str(folder / "notes.txt")], 0, support_dir=support)
+    lenient = Workspace(support_dir=support)                                  # the app skips what it can't open
+    assert open_paths(lenient, [str(folder / "notes.txt"), str(folder / "alpha.ofs")], strict=False) == [str(folder / "alpha.ofs")]
+    assert "could not open" in capsys.readouterr().out
+
+
+def test_a_busy_port_moves_to_the_next(folder, tmp_path):
+    from openfusion.gui.server import make_server
+    first, _ = make_server(None, 0, support_dir=tmp_path)
+    port = first.server_address[1]
+    try:
+        second, _ = make_server(None, port, support_dir=tmp_path)
+        assert second.server_address[1] != port
+        second.server_close()
+    finally:
+        first.server_close()
+
+
+def test_opening_builds_outside_the_workspace_lock(ws, folder, monkeypatch):
+    """A big part takes minutes to build; the other tabs and the page's polling must not wait for it."""
+    import openfusion.gui.server as server_mod
+    real, seen = server_mod.Session, {}
+
+    def other_request():
+        seen["free"] = ws.lock.acquire(timeout=2)
+        if seen["free"]:
+            ws.lock.release()
+
+    def building(path):
+        t = threading.Thread(target=other_request)
+        t.start()
+        t.join()
+        return real(path)
+    monkeypatch.setattr(server_mod, "Session", building)
+    ws.open(str(folder / "Beta.ofs"))
+    assert seen["free"] and ws.session.path.endswith("Beta.ofs")

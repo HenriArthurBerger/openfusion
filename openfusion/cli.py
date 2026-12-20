@@ -158,9 +158,11 @@ def _inspect_or_render(a, ov):
 
 
 def main(argv=None):
-    if argv is None and hasattr(signal, "SIGPIPE"):
-        signal.signal(signal.SIGPIPE, signal.SIG_DFL)       # `openfusion inspect ... | head` just stops
     args = sys.argv[1:] if argv is None else list(argv)
+    if argv is None and hasattr(signal, "SIGPIPE") and args[:1] not in (["gui"], ["watch"], ["app"]):
+        # `openfusion inspect ... | head` just stops. Not for the servers: a browser dropping a
+        # connection (a reload) would kill them, so they keep Python's BrokenPipeError instead.
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     if args[:1] == ["mcp"]:                    # (its own options; stdout belongs to the protocol)
         from .mcp_server import main as mcp_main
         return mcp_main(args[1:])
@@ -186,11 +188,12 @@ def main(argv=None):
     v.add_argument("-o", "--output", required=True)
     v.add_argument("--set", action="append", metavar="NAME=VALUE")
     g = sub.add_parser("gui", help="the modeling app: build by clicking, the script is written for you")
-    g.add_argument("script")
+    g.add_argument("paths", nargs="*", metavar="PART_OR_FOLDER",
+                   help="parts to open, each in a tab, or a folder to open parts from (none: the start screen)")
     g.add_argument("--port", type=int, default=8770)
     g.add_argument("--no-browser", action="store_true")
     ap_ = sub.add_parser("app", help="the modeling app in its own window (needs: pip install 'openfusion[app]')")
-    ap_.add_argument("script", nargs="?")
+    ap_.add_argument("paths", nargs="*", metavar="PART_OR_FOLDER")
     n = sub.add_parser("new", help="create a starter script")
     n.add_argument("script")
     i = sub.add_parser("inspect", help="list every body's faces, edges and named points, with the names to use in a script")
@@ -216,9 +219,14 @@ def main(argv=None):
     a = ap.parse_args(argv)
     _quiet_occt()
 
+    if a.cmd == "gui":
+        from .gui.server import serve as serve_gui
+        serve_gui(a.paths, a.port, open_browser=not a.no_browser)
+        return 0
+
     if a.cmd == "app":
         from .app import main as app_main
-        app_main([a.script] if a.script else [])
+        app_main(list(a.paths))
         return 0
 
     if a.cmd == "new":
@@ -238,11 +246,6 @@ def main(argv=None):
            and not o.lower().endswith((".stl", ".3mf", ".step", ".stp"))]
     if bad:
         raise SystemExit(f"-o {bad[0]}: the file name must end in .stl, .3mf or .step")
-
-    if a.cmd == "gui":
-        from .gui.server import serve as serve_gui
-        serve_gui(a.script, a.port, open_browser=not a.no_browser)
-        return 0
 
     if a.cmd == "watch":
         from .viewer import serve

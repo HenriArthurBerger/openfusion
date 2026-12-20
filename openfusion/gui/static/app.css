@@ -575,3 +575,5 @@ button.danger { color: var(--err); border-color: var(--err); }
 .cf-btns { display: flex; justify-content: flex-end; gap: 8px; }
 .cf-btns button { padding: 6px 14px; font-size: 13px; }
 button.danger-fill { background: var(--err); border-color: var(--err); color: #fff; }
+
+.fb-card .dc-err.fb-busy { color: var(--ink-2); }

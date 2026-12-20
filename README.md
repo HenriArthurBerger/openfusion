@@ -38,8 +38,16 @@ No Node.js is needed: the app's frontend ships prebuilt in `openfusion/gui/stati
 
 ```bash
 openfusion new bracket.ofs           # starter script
-openfusion gui bracket.ofs           # the modeling app opens in your browser
+openfusion gui bracket.ofs           # the modeling app opens in your browser, with this part
+openfusion gui ~/models              # ...or with a folder: pick parts from it (each opens in a tab)
+openfusion gui                       # ...or the start screen: new part, open, recent, examples
 ```
+
+`openfusion gui` is one local engine plus a web page on `127.0.0.1` (this computer only). It runs
+until you press Ctrl+C in its terminal, picks up edits other programs (an editor, an LLM over
+MCP) make to any open part, and moves to the next free port if 8770 is taken. `openfusion app`
+shows the same page in its own window instead of the browser (see [The Mac app](#the-mac-app-for-sharing)).
+A part's tab appears once its model is built; a part with hundreds of steps can take minutes.
 
 ### The modeling app
 
@@ -697,7 +705,7 @@ files from Finder (each in a tab).
 
 ```bash
 pip install -e ".[app]"      # adds pywebview, the native window
-openfusion app               # start screen; or: openfusion app part.ofs
+openfusion app               # start screen; or: openfusion app part.ofs, or a folder
 ```
 
 On Linux the window needs GTK or Qt bindings as well (for example `pip install "pywebview[qt]"`,
