@@ -8,7 +8,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler
 
-from ..localserver import LocalServer
+from ..localserver import FORBIDDEN, LocalServer, host_ok, origin_ok
 from urllib.parse import parse_qs, urlparse
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -119,7 +119,17 @@ def make_server(path: str, port: int = 8765, overrides: dict | None = None):
             self.end_headers()
             self.wfile.write(body)
 
+        def refused(self) -> bool:
+            """Answer 403 (and say True) unless the request comes from this computer's own page
+            (see localserver.py): no rebound host names, no other site's pages."""
+            if host_ok(self.headers) and origin_ok(self.headers):
+                return False
+            self.send(403, json.dumps(FORBIDDEN).encode(), "application/json")
+            return True
+
         def do_GET(self):
+            if self.refused():
+                return
             u = urlparse(self.path)
             if u.path in ("/", "/index.html"):
                 return self.send(200, page, "text/html; charset=utf-8")
@@ -147,6 +157,8 @@ def make_server(path: str, port: int = 8765, overrides: dict | None = None):
             return self.send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            if self.refused():
+                return
             if urlparse(self.path).path == "/api/params":
                 n = int(self.headers.get("Content-Length", 0))
                 try:

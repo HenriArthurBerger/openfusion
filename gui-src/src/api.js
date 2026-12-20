@@ -3,6 +3,10 @@ export class ApiError extends Error {
   constructor(msg, data) { super(msg); this.data = data || {}; }
 }
 
+// The token the server put in this page (index.html) for this launch: every POST sends it back,
+// so pages from other sites, which can't read it, can't drive the server.
+const TOKEN = (typeof document !== "undefined" && document.querySelector('meta[name="openfusion-token"]')?.content) || "";
+
 // The server always answers with JSON, errors included. A request that gets no answer at all
 // (the server stopped, or crashed) says so plainly instead of the browser's "Load failed".
 async function call(path, init) {
@@ -21,7 +25,7 @@ export async function get(path) {
 }
 
 export async function post(path, body) {
-  return call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return call(path, { method: "POST", headers: { "Content-Type": "application/json", "X-OpenFusion-Token": TOKEN }, body: JSON.stringify(body || {}) });
 }
 
 export const $ = (id) => document.getElementById(id);

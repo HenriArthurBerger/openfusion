@@ -1,6 +1,7 @@
 """The desktop shell, with a stand-in for pywebview (no window system here)."""
 import json
 import pathlib
+import re
 import sys
 import types
 import urllib.request
@@ -80,7 +81,9 @@ def test_app_starts_on_the_start_screen_and_opens_parts(fake_webview, tmp_path, 
         # Export through the native Save dialog
         dest = tmp_path / "showcase.3mf"
         w.dialog_answers = [str(tmp_path / "showcase")]      # user typed a name without the extension
-        req = urllib.request.Request(base + "/api/file/export", data=json.dumps({"fmt": "3mf"}).encode(), method="POST")
+        token = re.search(r'name="openfusion-token" content="([^"]+)"', urllib.request.urlopen(base + "/").read().decode()).group(1)
+        req = urllib.request.Request(base + "/api/file/export", data=json.dumps({"fmt": "3mf"}).encode(),
+                                     headers={"X-OpenFusion-Token": token}, method="POST")
         seen["export"] = json.loads(urllib.request.urlopen(req).read())
         seen["export_file"] = dest.exists()
         # New part via the menu: Save dialog, empty part opens

@@ -136,6 +136,16 @@ def test_watch_server_serves_rebuilds_and_tries_parameters(part, capsys):
         urllib.request.urlopen(req).read()
         assert json.loads(get(base + "/api/scene")[1])["params"]["w"] == 12
         assert json.loads(get(base + "/api/version")[1])["version"] == v0 + 1
+        # another site's page can't make it rebuild, nor read the model through a rebound name
+        port = srv.server_address[1]
+        for hd in ({"Origin": "http://localhost.evil.example"}, {"Host": f"evil.example:{port}"}):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(urllib.request.Request(base + "/api/params", data=b'{"w": 1}', headers=hd, method="POST"))
+            assert e.value.code == 403
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(urllib.request.Request(base + "/api/scene", headers={"Host": "evil.example"}))
+        assert e.value.code == 403
+        assert json.loads(get(base + "/api/scene")[1])["params"]["w"] == 12
         for path, body in (("/api/params", b"not json"), ("/api/other", b"{}")):
             with pytest.raises(urllib.error.HTTPError):
                 urllib.request.urlopen(urllib.request.Request(base + path, data=body, method="POST"))

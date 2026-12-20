@@ -4,7 +4,8 @@
 // kinds: num | choice | anchor | body | bodies | edges | face | facename | pair | text
 // Every field is always shown, so Tab reaches every parameter.
 
-export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+// (no navigator in Node before 21, where the tests import this file)
+export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 // Shortcuts: operations on Control (Mac) / Alt (elsewhere); view on Option (Mac) / Alt+Shift.
 // Written as "B", "Shift+F". Matched on the physical key (event.code), so Option's special

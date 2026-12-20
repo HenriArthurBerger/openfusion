@@ -137,7 +137,8 @@ def test_param_errors_over_http(sess):
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     try:
         def post(body):
-            req = urllib.request.Request(base + "/api/param", data=json.dumps(body).encode(), method="POST")
+            req = urllib.request.Request(base + "/api/param", data=json.dumps(body).encode(),
+                                         headers={"X-OpenFusion-Token": srv.RequestHandlerClass.token}, method="POST")
             return json.loads(urllib.request.urlopen(req).read())
         assert post({"name": "depth", "comment": "Y"})["state"]["desc"]["param_info"][1]["comment"] == "Y"
         with pytest.raises(urllib.error.HTTPError) as e:

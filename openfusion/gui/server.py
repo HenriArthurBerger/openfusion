@@ -11,11 +11,12 @@ import hashlib
 import json
 import os
 import pathlib
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
 
-from ..localserver import LocalServer
+from ..localserver import FORBIDDEN, LocalServer, host_ok, origin_ok
 from urllib.parse import parse_qs, urlparse
 
 from .. import scriptedit as se
@@ -514,14 +515,40 @@ def _statement(text: str, name: str) -> str:
 
 
 # ===================================================================== HTTP
+TOKEN_HEADER = "X-OpenFusion-Token"
+
+
+def page_with_token(html: bytes, token: str) -> bytes:
+    """index.html with this launch's token in it, for the page's own requests to send back."""
+    meta = f'<meta name="openfusion-token" content="{token}">'.encode()
+    return html.replace(b"<head>", b"<head>\n" + meta, 1)
+
+
 def make_handler(target):
-    """HTTP handler for a Workspace (desktop app: documents can switch) or a single Session."""
+    """HTTP handler for a Workspace (desktop app: documents can switch) or a single Session.
+
+    Every request must be addressed to this computer (no DNS rebinding), and every POST must
+    come from a page on this computer and carry the token this launch put in index.html: the
+    POST routes write and run the script, so another site's page must never reach them
+    (see localserver.py)."""
     from .workspace import Workspace
     ws = target if isinstance(target, Workspace) else Workspace(target)
+    token = secrets.token_urlsafe(32)
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
+
+        def refused(self, need_token=False) -> bool:
+            """Answer 403 (and say True) unless the request comes from the app on this computer."""
+            if host_ok(self.headers) and origin_ok(self.headers):
+                if not need_token or secrets.compare_digest(self.headers.get(TOKEN_HEADER, ""), token):
+                    return False
+                body = {"error": "This page is from an earlier run of OpenFusion: reload it (your file is saved)."}
+            else:
+                body = FORBIDDEN
+            self.send(403, body)
+            return True
 
         def send(self, code, body, ctype="application/json", extra=None):
             if isinstance(body, (dict, list)):
@@ -538,6 +565,8 @@ def make_handler(target):
             self.wfile.write(body)
 
         def do_GET(self):
+            if self.refused():
+                return
             u = urlparse(self.path)
             p = u.path
             if p in ("/", "/index.html"):
@@ -545,7 +574,10 @@ def make_handler(target):
             if p.startswith("/static/"):
                 f = (STATIC / p[len("/static/"):]).resolve()
                 if STATIC in f.parents and f.is_file():
-                    return self.send(200, f.read_bytes(), MIME.get(f.suffix, "application/octet-stream"))
+                    data = f.read_bytes()
+                    if f.name == "index.html":
+                        data = page_with_token(data, token)
+                    return self.send(200, data, MIME.get(f.suffix, "application/octet-stream"))
                 return self.send(404, {"error": "not found"})
             if p == "/api/version":
                 return self.send(200, {"version": ws.version()})
@@ -572,6 +604,8 @@ def make_handler(target):
             return self.send(404, {"error": "not found"})
 
         def do_POST(self):
+            if self.refused(need_token=True):
+                return
             p = urlparse(self.path).path
             n = int(self.headers.get("Content-Length", 0) or 0)
             try:
@@ -599,6 +633,7 @@ def make_handler(target):
                 return self.send(404, {"error": "unknown action"})
             return self.send(200, out)
 
+    H.token = token
     return H
 
 

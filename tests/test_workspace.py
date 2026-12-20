@@ -120,7 +120,8 @@ def test_http_start_screen_then_open(ws, tmp_path):
     base = f"http://127.0.0.1:{srv.server_address[1]}"
 
     def post(path, body=None):
-        req = urllib.request.Request(base + path, data=json.dumps(body or {}).encode(), method="POST")
+        req = urllib.request.Request(base + path, data=json.dumps(body or {}).encode(),
+                                     headers={"X-OpenFusion-Token": srv.RequestHandlerClass.token}, method="POST")
         return json.loads(urllib.request.urlopen(req).read())
     try:
         st = json.loads(urllib.request.urlopen(base + "/api/state").read())

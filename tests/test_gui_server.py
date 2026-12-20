@@ -108,11 +108,13 @@ def test_http_roundtrip(sess):
     try:
         html = urllib.request.urlopen(base + "/").read().decode()
         assert "OpenFusion" in html
+        token = re.search(r'<meta name="openfusion-token" content="([^"]+)">', html).group(1)
+        auth = {"X-OpenFusion-Token": token, "Content-Type": "application/json"}
         req = urllib.request.Request(base + "/api/apply", data=json.dumps(
-            {"op": "box", "args": {"length": "2", "width": "2", "height": "2"}}).encode(), method="POST")
+            {"op": "box", "args": {"length": "2", "width": "2", "height": "2"}}).encode(), headers=auth, method="POST")
         assert json.loads(urllib.request.urlopen(req).read())["name"] == "body1"
         bad = urllib.request.Request(base + "/api/apply", data=json.dumps(
-            {"op": "box", "args": {"nope": "2"}}).encode(), method="POST")
+            {"op": "box", "args": {"nope": "2"}}).encode(), headers=auth, method="POST")
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(bad)
         assert "no parameter" in json.loads(e.value.read())["error"]
@@ -355,6 +357,45 @@ def test_reused_names_are_fixed_in_one_step(tmp_path):
     assert out["state"]["undo"] == "give reused names their own"
 
 
+def test_other_sites_pages_cannot_drive_the_server(sess):
+    """The POST routes write and run the script, so only the app's own page may use them: a page
+    from another site (a cross-site form or fetch to 127.0.0.1, or its own name rebound to
+    127.0.0.1) is refused, and so is a request without this launch's token."""
+    from http.server import ThreadingHTTPServer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(sess))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    token = srv.RequestHandlerClass.token
+    before = sess.text
+    evil = json.dumps({"text": "import os\nos.system('echo pwned')\n"}).encode()
+
+    def code(path, data=None, headers=None):
+        req = urllib.request.Request(base + path, data=data, headers=headers or {}, method="POST" if data else "GET")
+        try:
+            return urllib.request.urlopen(req).status
+        except urllib.error.HTTPError as e:
+            assert e.code != 403 or "error" in json.loads(e.read())
+            return e.code
+    try:
+        assert token and token in urllib.request.urlopen(base + "/").read().decode()
+        assert make_handler(sess).token != token                       # a new one every launch
+        assert code("/api/script", evil, {"Content-Type": "text/plain"}) == 403      # no token
+        assert code("/api/script", evil, {"X-OpenFusion-Token": "guess"}) == 403
+        for origin in ("https://evil.example", "http://localhost.evil.example", "http://127.0.0.1.nip.io", "null"):
+            assert code("/api/script", evil, {"X-OpenFusion-Token": token, "Origin": origin}) == 403, origin
+        rebound = {"Host": f"evil.example:{port}"}
+        assert code("/api/state", headers=rebound) == 403
+        assert code("/", headers=rebound) == 403
+        assert code("/api/script", evil, {"X-OpenFusion-Token": token, **rebound}) == 403
+        assert sess.text == before
+        # the app's own page: its origin, its token
+        own = {"X-OpenFusion-Token": token, "Origin": f"http://localhost:{port}", "Content-Type": "application/json"}
+        assert code("/api/marker", b"{}", own) == 200
+    finally:
+        srv.shutdown()
+
+
 def test_an_unexpected_error_answers_in_json_and_rebuilds_from_scratch(sess, monkeypatch):
     """Anything that isn't the script's fault used to drop the connection, which the app
     showed as "Load failed". Now it's a message, and the model is rebuilt from zero."""
@@ -369,7 +410,8 @@ def test_an_unexpected_error_answers_in_json_and_rebuilds_from_scratch(sess, mon
         raise IndexError("something inside broke")
     monkeypatch.setattr(sess, "preview", boom)
     try:
-        req = urllib.request.Request(base + "/api/preview", data=b'{"op": "box", "args": {}}', method="POST")
+        req = urllib.request.Request(base + "/api/preview", data=b'{"op": "box", "args": {}}',
+                                     headers={"X-OpenFusion-Token": srv.RequestHandlerClass.token}, method="POST")
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(req)
         assert e.value.code == 500

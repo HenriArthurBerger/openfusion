@@ -97,9 +97,12 @@ test("html escaping and Python string literals", () => {
 
 test("every tool is consistent: in a group or a menu, an icon, unique shortcuts", () => {
   const inGroups = new Set(GROUPS.flatMap((g) => g.tools));
+  // a tool shown as a tab of another tool's dialog (Move > Point to point) is reached through it
+  const asTabs = new Set(Object.entries(TOOLS).filter(([owner]) => inGroups.has(owner))
+    .flatMap(([, t]) => (t.tabs || []).map(([id]) => id)));
   const keys = new Map();
   for (const [id, t] of Object.entries(TOOLS)) {
-    if (id !== "measure") assert.ok(inGroups.has(id), `${id} is in no toolbar group`);
+    if (id !== "measure" && !asTabs.has(id)) assert.ok(inGroups.has(id), `${id} is in no toolbar group`);
     assert.ok(ICONS[id], `${id} has no icon`);
     for (const k of [t.key, t.alt].filter(Boolean)) {
       assert.ok(!keys.has(k), `${id} and ${keys.get(k)} share the shortcut ${k}`);

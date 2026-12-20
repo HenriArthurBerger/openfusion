@@ -131,4 +131,25 @@ def test_http_transport(tmp_path):
     st, r = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                   "params": {"name": "openfusion_build", "arguments": {"path": "p.ofs", "script": PLATE}}})
     assert st == 200 and not r["result"]["isError"]
+    # a web page on this computer can't drive it: not from another site (a look-alike name
+    # included), not through its own name rebound to 127.0.0.1
+    for hd in ({"Origin": "https://evil.example"}, {"Origin": "http://localhost.evil.example"},
+               {"Host": f"evil.example:{port}"}):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", json.dumps(
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/list"}).encode(), {"Content-Type": "application/json", **hd})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        assert e.value.code == 403, hd
     holder["srv"].shutdown()
+
+
+def test_set_takes_only_names_and_numbers(tmp_path):
+    """The command line reads a --set value as an expression; a tool call's set= must not be
+    a way to pass one."""
+    srv = Server(tmp_path)
+    (tmp_path / "p.ofs").write_text(PLATE)
+    for bad in ({"w": "__import__('os')"}, {"w": True}, {"w": float("nan")}, {"w=1 --x": 2}, ["w", 1]):
+        r = srv.call("openfusion_build", {"path": "p.ofs", "set": bad})
+        assert r["isError"] and "set" in r["content"][0]["text"], bad
+    r = srv.call("openfusion_build", {"path": "p.ofs", "set": {"w": 40}})
+    assert not r["isError"], r["content"][0]["text"]

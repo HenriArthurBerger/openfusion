@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import pathlib
 import subprocess
@@ -24,6 +25,7 @@ import tempfile
 import threading
 
 from . import __version__
+from .localserver import LOOPBACK, host_ok, origin_ok
 
 PROTOCOL = "2025-06-18"
 KNOWN_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -144,9 +146,19 @@ class Server:
 
     @staticmethod
     def _sets(s):
+        """set={name: number} as --set options. Only plain names and numbers: the command line
+        reads a --set value as an expression, which a tool call must not be able to pass."""
+        if s is None:
+            return []
+        if not isinstance(s, dict):
+            raise ToolError("set must be an object of parameter names to numbers")
         out = []
-        for k, v in (s or {}).items():
-            out += ["--set", f"{k}={v}"]
+        for k, v in s.items():
+            if not (isinstance(k, str) and k.isidentifier()):
+                raise ToolError(f"set: {k!r} is not a parameter name")
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ToolError(f"set: {k} must be a number, not {v!r}")
+            out += ["--set", f"{k}={float(v)!r}"]
         return out
 
     @staticmethod
@@ -321,6 +333,9 @@ def serve_http(server: Server, port=8800, host="127.0.0.1"):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     session = uuid.uuid4().hex
+    # on 127.0.0.1 only requests addressed to this computer by name count (no DNS rebinding);
+    # someone who serves it on the network with --host chose to be reached by other names
+    check_host = host in LOOPBACK
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -341,9 +356,12 @@ def serve_http(server: Server, port=8800, host="127.0.0.1"):
         def do_POST(self):
             if self.path.rstrip("/") not in ("/mcp", ""):
                 return self._send(404, {"error": "the endpoint is /mcp"})
-            origin = self.headers.get("Origin")
-            if origin and not origin.startswith(("http://127.0.0.1", "http://localhost", "https://localhost")):
-                return self._send(403, {"error": "origin not allowed"})       # (DNS rebinding)
+            # a web page open on this computer must not drive the server (build runs a script):
+            # its Origin is its own site, and a rebound host name still arrives in Host
+            if check_host and not host_ok(self.headers):
+                return self._send(403, {"error": "host not allowed"})         # (DNS rebinding)
+            if not origin_ok(self.headers):
+                return self._send(403, {"error": "origin not allowed"})
             n = int(self.headers.get("Content-Length") or 0)
             try:
                 msg = json.loads(self.rfile.read(n) or b"null")
