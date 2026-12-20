@@ -1,0 +1,18 @@
+id = "vase"
+level = 2
+bodies = ["vase"]
+prompt = """
+A vase, round about the Z axis, standing on the bed: 120 mm tall, 60 mm across at the base,
+swelling smoothly to its widest, 80 mm across, at z = 50, and narrowing to a 40 mm opening at
+the top. It is hollow with 2 mm walls and a 2 mm flat bottom, and open at the top. Name it
+`vase`.
+"""
+checks = """
+expect(vase, solids=1, size=(80, 80, 120), tol=1.0)
+min_wall(vase, 1.8)
+empty_at(vase, (0, 0, 60))
+solid_at(vase, (0, 0, 1))
+empty_at(vase, (0, 0, 119))
+solid_at(vase, (39, 0, 50))
+empty_at(vase, (36, 0, 50))
+"""

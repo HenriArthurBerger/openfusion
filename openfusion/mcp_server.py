@@ -8,9 +8,12 @@
 No dependencies beyond OpenFusion itself: the protocol (JSON-RPC 2.0, MCP 2025-06-18) is small
 enough to speak directly, which also keeps the server working across MCP SDK versions.
 
-Each tool call runs `openfusion ...` in a fresh process, so a script's own print() output, a
+Tool calls run `openfusion ...` in a separate process, so a script's own print() output, a
 crash in the geometry kernel or a runaway loop never reaches the protocol stream: the call
-just reports it (and is stopped after --timeout seconds).
+just reports it (and is stopped after --timeout seconds). That process stays running between
+calls (openfusion/worker.py): the kernel is loaded once, and an edit near the end of a script
+rebuilds only the end. A worker that is stopped, crashes or has served WORKER_CALLS commands is
+replaced on the next call. --cold runs each call in a fresh process instead.
 """
 from __future__ import annotations
 
@@ -22,7 +25,9 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import queue
 import threading
+from collections import deque
 
 from . import __version__
 from .localserver import LOOPBACK, host_ok, origin_ok
@@ -113,11 +118,94 @@ class ToolError(Exception):
     pass
 
 
+WORKER_CALLS = 200        # commands a worker serves before a fresh one takes over (memory, stray state)
+WORKER_START = 180        # seconds a new worker may take to load
+
+
+def _env():
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    pkg_parent = str(pathlib.Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = pkg_parent + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
+class Worker:
+    """One warm `openfusion` process (openfusion/worker.py), started when first needed."""
+
+    def __init__(self, root):
+        self.root = root
+        self.proc = None
+        self.calls = 0
+        self.lock = threading.Lock()
+
+    def _start(self):
+        self.proc = subprocess.Popen([sys.executable, "-m", "openfusion.worker"], cwd=self.root, env=_env(),
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, encoding="utf-8", bufsize=1)
+        self.calls = 0
+        self.lines = queue.Queue()
+        self.errors = deque(maxlen=20)
+        proc, lines, errors = self.proc, self.lines, self.errors
+
+        def read_out():
+            for line in proc.stdout:
+                lines.put(line)
+            lines.put(None)                     # the worker is gone
+
+        def read_err():
+            for line in proc.stderr:
+                errors.append(line.rstrip())
+        threading.Thread(target=read_out, daemon=True).start()
+        threading.Thread(target=read_err, daemon=True).start()
+        msg = self._reply(WORKER_START, "starting")
+        if not msg.get("ready"):
+            raise ToolError("the OpenFusion worker didn't start")
+
+    def _reply(self, timeout, what):
+        try:
+            line = self.lines.get(timeout=timeout)
+        except queue.Empty:
+            self.stop()
+            raise ToolError(f"stopped after {timeout} s (a very slow step or an endless loop)") from None
+        if line is None:
+            tail = "\n".join(self.errors)
+            self.stop()
+            raise ToolError(f"the OpenFusion worker stopped while {what} (a crash in the geometry kernel?); "
+                            f"the next call starts a fresh one" + (f"\n{tail}" if tail else ""))
+        return json.loads(line)
+
+    def run(self, args, timeout):
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None or self.calls >= WORKER_CALLS:
+                self.stop()
+                self._start()
+            self.calls += 1
+            self.proc.stdin.write(json.dumps({"args": list(args)}) + "\n")
+            self.proc.stdin.flush()
+            msg = self._reply(timeout, "running " + " ".join(args[:1]))
+            return int(msg["code"]), msg["out"]
+
+    def stop(self):
+        p, self.proc = self.proc, None
+        if p is None:
+            return
+        try:
+            p.stdin.close()
+        except Exception:
+            pass
+        p.kill()
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:  # pragma: no cover
+            pass
+
+
 class Server:
-    def __init__(self, root=".", timeout=900, allow_anywhere=False):
+    def __init__(self, root=".", timeout=900, allow_anywhere=False, warm=True):
         self.root = pathlib.Path(root).expanduser().resolve()
         self.timeout = timeout
         self.allow_anywhere = allow_anywhere
+        self.worker = Worker(self.root) if warm else None
 
     # --- paths: inside the root unless told otherwise
     def path(self, p, must_exist=True, suffixes=(".ofs",)):
@@ -134,11 +222,10 @@ class Server:
         return q
 
     def run(self, args):
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
-        pkg_parent = str(pathlib.Path(__file__).resolve().parent.parent)
-        env["PYTHONPATH"] = pkg_parent + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        if self.worker is not None:
+            return self.worker.run(args, self.timeout)
         try:
-            r = subprocess.run([sys.executable, "-m", "openfusion.cli", *args], cwd=self.root, env=env,
+            r = subprocess.run([sys.executable, "-m", "openfusion.cli", *args], cwd=self.root, env=_env(),
                                capture_output=True, text=True, timeout=self.timeout)
         except subprocess.TimeoutExpired:
             raise ToolError(f"stopped after {self.timeout} s (a very slow step or an endless loop)")
@@ -397,12 +484,17 @@ def main(argv=None):
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--timeout", type=int, default=900, help="seconds before a build is stopped (default 900)")
     ap.add_argument("--allow-anywhere", action="store_true", help="let tools read and write files outside --root")
+    ap.add_argument("--cold", action="store_true", help="run every tool call in a fresh process (slower; no warm worker)")
     a = ap.parse_args(argv)
-    srv = Server(a.root, a.timeout, a.allow_anywhere)
-    if a.http:
-        serve_http(srv, a.http, a.host)
-    else:
-        serve_stdio(srv)
+    srv = Server(a.root, a.timeout, a.allow_anywhere, warm=not a.cold)
+    try:
+        if a.http:
+            serve_http(srv, a.http, a.host)
+        else:
+            serve_stdio(srv)
+    finally:
+        if srv.worker is not None:
+            srv.worker.stop()
     return 0
 
 

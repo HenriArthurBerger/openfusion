@@ -1,0 +1,20 @@
+id = "knob"
+level = 2
+bodies = ["knob"]
+prompt = """
+A control knob: a cylinder 30 mm across and 15 mm tall, standing on the bed (z = 0 to 15)
+centred on the origin, its top edge rounded with a 2 mm radius. From the bottom, a D-shaped
+hole for a D-shaft goes 10 mm up into it: a 6 mm circle centred on the axis with a flat on the
++Y side, 1.5 mm from the axis (so the hole is 4.5 mm across the flat). Name it `knob`.
+"""
+checks = """
+expect(knob, solids=1, size=(30, 30, 15))
+empty_at(knob, (0, -2.5, 5))
+empty_at(knob, (0, 1.0, 5))
+solid_at(knob, (0, 2.0, 5))
+empty_at(knob, (2.5, 0, 5))
+empty_at(knob, (0, 0, 9.5))
+solid_at(knob, (0, 0, 10.5))
+empty_at(knob, (14.7, 0, 14.7))
+solid_at(knob, (12, 0, 14))
+"""

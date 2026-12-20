@@ -1,0 +1,8 @@
+from openfusion import *
+
+tray = box(length=100, width=70, height=3, origin="center_xy")
+for x in (-29, 29):
+    for y in (-24.5, 24.5):
+        post = cylinder(r=3, h=8.1, at=world.point(x, y, 2.9))
+        join(tray, [post])
+        hole(world.point(x, y, 11), d=2.5, depth=6, body=tray)

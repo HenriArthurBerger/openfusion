@@ -291,8 +291,20 @@ name means what you think. `inspect --json` gives the same as data.
 **Writing parts with a language model.** `skills/openfusion-modeling/SKILL.md` is a skill for
 Claude (or any LLM agent with a shell) that builds parts by script in stages: a parameter table,
 one stage at a time checked with `build`, `inspect` and `render`, names read from `inspect` and
-never guessed, fit checks with probe files, and a final flex of the parameters.
-`examples/project_box.ofs` was built that way.
+never guessed, checks for the spec's numbers, and a final flex of the parameters.
+`examples/project_box.ofs` was built that way. `skills/openfusion-modeling/references/api.md`
+lists every call with all its parameters; it is generated from the engine's operations table
+(`python tools/api_reference.py`), so it is never out of date.
+
+**Over MCP.** `openfusion mcp` serves build, inspect, render and the skill's guide to any MCP
+client (stdio, or `--http PORT`). Tool calls run in a separate worker process that stays
+loaded between calls, so a repeat build of an unchanged script answers at once and an edit near
+the end rebuilds only the end; a runaway script is stopped after `--timeout` seconds and a
+crash only costs a fresh worker. `--cold` runs each call in a new process instead.
+
+**Measuring a model.** `evals/` is a set of tasks with exact numbers, each graded by building
+the script a model writes and checking the part (`python evals/run.py solve --agent "CMD"`).
+See `evals/README.md`.
 
 ## A script
 
@@ -482,6 +494,39 @@ and `.level()` (keep Z, turn X as nearly as possible toward world +X, or `.level
 predictable way round on slanted faces), applied in the order written: `a.flipped().offset(z=1)` moves 1 along the flipped
 Z, `a.offset(z=1).flipped()` moves 1 out of the face and then turns round. Face anchors point out of the face, so use `.flipped()` to grow a cutter into
 it. `world.bed`, `world.anchor("XY"/"XZ"/"YZ")` and `world.point(x, y, z)` reference the world.
+
+### Checks
+
+Steps that change nothing and fail the build when the part isn't what the script says it must
+be; a passing check reports what it measured. `warn=True` makes a failure a warning.
+
+| Call | Fails when |
+| --- | --- |
+| `expect(body, solids=1, size=(x, y, z), fits_in=(x, y, z), volume=, area=, tol=0.05)` | the body isn't that many solids, that size (within tol; None skips an axis), small enough, or that volume or area (a number ±1% or a range) |
+| `clearance(a, b, min=0.0, max=None)` | the gap between bodies (or groups) is out of range, or they overlap; `min=None, max=0` means they must touch or overlap |
+| `no_interference([a, b, ...])` | two of them share material |
+| `min_wall(body, thickness, allow=0.5)` | a wall is thinner, measured straight through from points over the surface; names the thinnest spot and the faces |
+| `max_overhang(body, angle=45, max_area=1.0)` | surfaces lean out more than `angle` from vertical, as the body sits |
+
+### Picking faces and edges by rule
+
+`body.faces(type=, facing=, named=)` and `body.edges(type=, along=, convex=, named=)` pick
+geometry by what it is, narrowed with `.max("Z")`, `.min("Z")`, `.largest()`, `.smallest()`,
+`.longest()`, `.shortest()`, `.nearest(anchor)`, `.one()`, and combined with `|` and `-`:
+`fillet(case, edges=case.edges(along="Z"), r=2)`, `hole(plate.faces(facing="+Z").max("Z").anchor(), d=4)`.
+They are references like `plate.face("+Z")`: resolved when the step runs, so they follow
+parameter changes, and one that finds nothing is an error listing what the body has.
+Directions are the body's own unless `frame="world"`.
+
+### Shape library
+
+`shapes.<name>(main size, ...)` makes a ready-made shape from one size, working out the rest
+unless given: `star(d)`, `slot(length)`, `rounded_rect(length)`, `keyhole(d)`, `cross(size)`,
+`angle(leg)`, `channel(width)`, `i_beam(height)`, `tube(d)`, `capsule(d)`, `dome(d)`,
+`bottle(h)`, `pyramid(base)`, `wedge(length)`. Each sits centred on `at=`, grows up its Z (a
+negative `h` grows into a face), names its faces and anchors after its parts (`tip0_a`,
+`neck`, `slope`), and records the sizes it used (`inspect` shows them). A shape is one short
+function in `openfusion/shapelib.py`.
 
 ## Components
 
@@ -689,6 +734,10 @@ openfusion/
   loftshell.py   shell for bodies with smooth lofts: inner walls as lofts, chunks joined by tubes
   sweepshell.py  shell by sweeping a ball over the skin, for everything else the offset can't do
   export.py      STEP, STL, 3MF, viewer scene
+  registry.py    the operations table: public names, app editing, tests and api.md all read it
+  checks.py      check steps: expect, clearance, no_interference, min_wall, max_overhang
+  selectors.py   faces and edges picked by rule: body.faces(...), body.edges(...)
+  shapelib.py    the shape library (shapes.*): one function per shape, one builder
   modelinfo.py   openfusion inspect: bodies, faces, edges and points by name
   component.py   components: named, placed sub-assemblies
   render.py      openfusion render: a software renderer, PNG views without a browser
@@ -700,12 +749,15 @@ openfusion/
   app.py         the desktop app: native window (pywebview), dialogs, File menu, Finder opens
   gui/static/    the app's built frontend (three.js, CodeMirror; licenses in app.js.LEGAL.txt)
   cli.py         openfusion command
+  mcp_server.py  openfusion mcp: build, inspect, render and the guide over MCP
+  worker.py      the MCP server's warm worker: one loaded process, one engine cache
 gui-src/         frontend source; `npm install && npm run build` rebuilds gui/static/app.js
 examples/        sample parts
 skills/          openfusion-modeling: a skill for building parts by script with an LLM
+evals/           tasks with exact numbers and graded checks, for measuring how well a model models
 packaging/mac/   build_app.sh (the shareable .app/.dmg), icons, friends' read-me
 tests/           every operation, reference, route and command; randomized sweeps; the GUI in a browser
-tools/           function_coverage.py: lists any function no test runs
+tools/           function_coverage.py: lists any function no test runs; api_reference.py: writes api.md
 ```
 
 ## Tests
@@ -715,6 +767,7 @@ python -m pytest                                   # everyday run: about a minut
 python -m pytest --slow                            # also the long shell checks (lofted parts): ~6 min
 python -m pytest --slow --cov=openfusion --cov-report= && python tools/function_coverage.py
 cd gui-src && npm test                             # front-end helpers (Node 18+, no install needed)
+python evals/run.py check                          # the evaluation set's reference solutions
 ```
 
 Every test has a time limit (20 s; `--max-seconds 60` for another, 180 s for the slow ones), and a

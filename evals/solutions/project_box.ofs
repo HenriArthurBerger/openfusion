@@ -1,0 +1,10 @@
+from openfusion import *
+
+case = box(length=70, width=50, height=30, origin="center_xy")
+shell(case, 2, faces=[case.face("+Z")])
+
+lid = box(length=70, width=50, height=2, origin="center_xy", at=world.point(0, 0, 30))
+lip = box(length=65.5, width=45.5, height=3.1, origin="center_xy", at=world.point(0, 0, 27))
+join(lid, [lip])
+inside = box(length=62.5, width=42.5, height=3.1, origin="center_xy", at=world.point(0, 0, 26.9))
+cut(lid, [inside])

@@ -141,6 +141,7 @@ def test_http_transport(tmp_path):
             urllib.request.urlopen(req)
         assert e.value.code == 403, hd
     holder["srv"].shutdown()
+    srv.worker.stop()
 
 
 def test_set_takes_only_names_and_numbers(tmp_path):
@@ -153,3 +154,76 @@ def test_set_takes_only_names_and_numbers(tmp_path):
         assert r["isError"] and "set" in r["content"][0]["text"], bad
     r = srv.call("openfusion_build", {"path": "p.ofs", "set": {"w": 40}})
     assert not r["isError"], r["content"][0]["text"]
+    srv.worker.stop()
+
+
+def test_the_warm_worker_keeps_its_cache_and_survives_bad_scripts(tmp_path, monkeypatch):
+    """One worker serves call after call (the second build is all cached); a runaway script is
+    stopped, a crash is reported, and either way the next call gets a fresh worker."""
+    from openfusion import mcp_server
+    srv = Server(tmp_path, timeout=20)
+    try:
+        (tmp_path / "p.ofs").write_text(PLATE)
+        first = srv.call("openfusion_build", {"path": "p.ofs", "full": True})
+        pid = srv.worker.proc.pid
+        again = srv.call("openfusion_build", {"path": "p.ofs", "full": True})
+        assert not again["isError"] and "(3 cached)" in again["content"][0]["text"], again
+        assert srv.worker.proc.pid == pid and "(0 cached)" in first["content"][0]["text"]
+        # what a script prints comes back in the result, not into the protocol
+        (tmp_path / "loud.ofs").write_text("from openfusion import *\nprint('hello from the script')\nb = box(length=1, width=1, height=1)\n")
+        r = srv.call("openfusion_build", {"path": "loud.ofs", "full": True})
+        assert "hello from the script" in r["content"][0]["text"] and not r["isError"]
+        # sys.exit in a script is an exit code, not the end of the worker
+        (tmp_path / "exit.ofs").write_text("import sys\nsys.exit(3)\n")
+        r = srv.call("openfusion_build", {"path": "exit.ofs"})
+        assert r["isError"] and srv.worker.proc.pid == pid
+        # a crash: the call says so, the next one starts a fresh worker
+        (tmp_path / "crash.ofs").write_text("import os\nos._exit(7)\n")
+        r = srv.call("openfusion_build", {"path": "crash.ofs"})
+        assert r["isError"] and "worker stopped" in r["content"][0]["text"]
+        assert not srv.call("openfusion_build", {"path": "p.ofs"})["isError"]
+        assert srv.worker.proc.pid != pid
+        # a runaway script is stopped after the timeout
+        srv.timeout = 3
+        (tmp_path / "loop.ofs").write_text("while True:\n    pass\n")
+        r = srv.call("openfusion_build", {"path": "loop.ofs"})
+        assert r["isError"] and "stopped after 3 s" in r["content"][0]["text"] and srv.worker.proc is None
+        srv.timeout = 20
+        assert not srv.call("openfusion_build", {"path": "p.ofs"})["isError"]
+        # after WORKER_CALLS commands a fresh worker takes over
+        monkeypatch.setattr(mcp_server, "WORKER_CALLS", 1)
+        pid = srv.worker.proc.pid
+        srv.call("openfusion_inspect", {"path": "p.ofs", "faces": False, "edges": False})
+        assert srv.worker.proc.pid != pid
+    finally:
+        srv.worker.stop()
+    srv.worker.stop()                          # (stopping twice is fine)
+
+
+def test_the_worker_protocol(tmp_path):
+    """worker.serve: one JSON line in, one out; bad requests are answered, not fatal."""
+    import io
+    from openfusion import cli, worker
+    (tmp_path / "p.ofs").write_text(PLATE)
+    inp = io.StringIO(json.dumps({"args": ["build", str(tmp_path / "p.ofs")]}) + "\n\n"
+                      + "not json\n" + json.dumps({"args": [1]}) + "\n" + json.dumps({"args": ["nope"]}) + "\n")
+    out = io.StringIO()
+    saved = cli.SHARED_ENGINE
+    try:
+        worker.serve(inp, out)
+    finally:
+        cli.SHARED_ENGINE = saved
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert replies[0]["ready"]
+    assert replies[1]["code"] == 0 and "3 features" in replies[1]["out"]
+    assert replies[2]["code"] == 2 and "bad request" in replies[2]["out"]
+    assert replies[3]["code"] == 2 and "list of strings" in replies[3]["out"]
+    assert replies[4]["code"] == 2 and "invalid choice" in replies[4]["out"]
+
+
+def test_cold_mode_runs_each_call_afresh(tmp_path):
+    srv = Server(tmp_path, warm=False)
+    (tmp_path / "p.ofs").write_text(PLATE)
+    assert srv.worker is None
+    r = srv.call("openfusion_build", {"path": "p.ofs", "full": True})
+    assert not r["isError"] and "(0 cached)" in r["content"][0]["text"]

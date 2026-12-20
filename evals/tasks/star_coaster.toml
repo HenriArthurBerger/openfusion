@@ -1,0 +1,17 @@
+id = "star_coaster"
+level = 1
+bodies = ["coaster"]
+prompt = """
+A five-pointed star coaster, 5 mm thick, on the bed (z = 0 to 5), centred on the origin with
+one point straight along +X. The points are 50 mm from the centre and the inner corners 25 mm
+from it. A round recess 60 mm across and 1 mm deep is sunk into its top. Name it `coaster`.
+"""
+checks = """
+expect(coaster, solids=1, size=(90.45, 95.11, 5), tol=0.1)
+solid_at(coaster, (0, 0, 3.5))
+empty_at(coaster, (0, 0, 4.5))
+empty_at(coaster, (29, 0, 4.5))
+solid_at(coaster, (31, 0, 4.5))
+solid_at(coaster, (45, 0, 2))
+empty_at(coaster, (-45, 0, 2))
+"""

@@ -1,0 +1,5 @@
+from openfusion import *
+
+pinion = gear(module=1.5, teeth=20, thickness=6, backlash=0.1, bore=5)
+# centre distance module * (20 + 40) / 2; half a tooth (360 / 40 / 2) turns a gap to the pinion
+wheel = gear(module=1.5, teeth=40, thickness=6, backlash=0.1, bore=5, at=world.point(45, 0, 0), spin=4.5)

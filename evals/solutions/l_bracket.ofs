@@ -1,0 +1,9 @@
+from openfusion import *
+
+bracket = box(length=60, width=40, height=5, origin="center_xy", at=world.point(0, 20, 0))
+wall = box(length=60, width=5, height=45, origin="center_xy", at=world.point(0, 2.5, 5))
+join(bracket, [wall])
+fillet(bracket, edges=bracket.edges(convex=False), r=4)
+for x in (-18, 18):
+    hole(world.point(x, 25, 5), d=5.5, body=bracket)                # down through the base
+    hole(wall.anchor("+Y").offset(x=x, y=35 - 27.5), d=5.5, body=bracket)   # through the wall

@@ -149,7 +149,8 @@ def _clearance(ctx, a, b, min=0.0, max=None, warn=False):
     """The gap between bodies a and b (each a body, a group or a list) is at least min mm (and,
     with max=, at most max mm): clearance(lid, case, min=0.2) for a lid that must drop in,
     clearance(pin, hole, min=0.1, max=0.3) for a fit. min=0 only rules out overlapping.
-    Bodies that overlap fail, with the volume they share."""
+    Bodies that overlap fail, with the volume they share, unless min=None: then
+    clearance(a, b, min=None, max=0) says they must touch or overlap."""
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
     need_lo, need_hi = min, max
     if need_lo is None and need_hi is None:
@@ -158,7 +159,10 @@ def _clearance(ctx, a, b, min=0.0, max=None, warn=False):
     who = f"clearance({_names(ctx, a)} ↔ {_names(ctx, b)})"
     shared = sum(_overlap(x, y) for x in _shapes(ctx, a) for y in _shapes(ctx, b))
     if shared > 1e-6:
-        _verdict(ctx, who, [f"they overlap: {_f(shared)} mm³ of material is in both"], "", warn)
+        if need_lo is None:              # overlapping is allowed: the gap counts as none
+            _verdict(ctx, who, [], f"they overlap by {_f(shared)} mm³", warn)
+        else:
+            _verdict(ctx, who, [f"they overlap: {_f(shared)} mm³ of material is in both"], "", warn)
         return
     dss = BRepExtrema_DistShapeShape(sa, sb)
     if not dss.IsDone():
@@ -239,6 +243,53 @@ def _by_face(b, hits: dict) -> str:
     return shown + (f" and {len(worst) - 5} more faces" if len(worst) > 5 else "")
 
 
+def _on_surface():
+    """(face, point, normal) -> the nearest point on the face's true surface and its outward
+    normal there. A mesh triangle on a curved face is a chord, a little off the surface: inside
+    the material on a rounded outside edge, in the air in a filleted inside corner, where a ray
+    from it would find the surface itself a hair away and call the wall paper thin."""
+    from OCP.BRep import BRep_Tool
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from OCP.gp import gp_Pnt
+    surfaces = {}
+
+    def exact(face, p, n):
+        if topo.surface_kind(face) == "plane":
+            return p, n
+        surf = surfaces.get(id(face))           # (the same face objects come back, sample after sample)
+        if surf is None:
+            surf = surfaces[id(face)] = BRep_Tool.Surface_s(face)
+        proj = GeomAPI_ProjectPointOnSurf(gp_Pnt(*map(float, p)), surf)
+        if proj.NbPoints() == 0:
+            return p, n
+        u, v = proj.LowerDistanceParameters()
+        q = topo.to_np(proj.NearestPoint())
+        m = topo.face_normal_at(face, u, v)
+        return (q, m) if float(np.dot(m, n)) > 0 else (q, -m)
+    return exact
+
+
+def _neighbours(shape):
+    """(face a, face b) -> do they share an edge (and aren't the same face)?"""
+    edges_of = topo.ShapeDict()
+    for f in topo.faces(shape):
+        es = topo.ShapeSet()
+        for e in topo.edges(f):
+            es.add(e)
+        edges_of[f] = es
+    memo = {}
+
+    def test(a, b):
+        if a.IsSame(b):
+            return False
+        key = (hash(a), hash(b))
+        if key not in memo:
+            eb = edges_of.get(b)
+            memo[key] = eb is not None and any(eb.get(e) for e in topo.edges(a))
+        return memo[key]
+    return test
+
+
 @_record("check")
 def _min_wall(ctx, body, thickness, allow=0.5, samples=3000, warn=False):
     """Every wall of the body is at least `thickness` mm thick, measured straight through the
@@ -258,13 +309,22 @@ def _min_wall(ctx, body, thickness, allow=0.5, samples=3000, warn=False):
     lo, hi = topo.bbox(b.shape)
     eps = max(1e-5, float(np.linalg.norm(hi - lo)) * 1e-7)
     thin, best = {}, None
+    exact = _on_surface()
+    neighbours = _neighbours(b.shape)
     for f, c, n, ar in spots:
+        c, n = exact(f, c, n)
         start = c - eps * n
         inter.Perform(gp_Lin(gp_Pnt(*map(float, start)), gp_Dir(*map(float, -n))), 0.0, float(thickness))
-        ws = [w for w in (inter.WParameter(i) for i in range(1, inter.NbPnt() + 1)) if w > eps]
-        if not ws:
+        hits = [i for i in range(1, inter.NbPnt() + 1) if inter.WParameter(i) > eps]
+        if not hits:
             continue
-        t = min(ws) + eps
+        i = min(hits, key=inter.WParameter)
+        # a ray from near an edge that leaves through the face across that edge (the rim beside
+        # a vase's inner wall) hasn't crossed a wall: the far side of a wall never borders the
+        # face the ray started on (unless it is that same face, round a sphere or a tube)
+        if neighbours(f, inter.Face(i)):
+            continue
+        t = inter.WParameter(i) + eps
         thin[f] = thin.get(f, 0.0) + ar
         if best is None or t < best[0]:
             best = (t, c, f)

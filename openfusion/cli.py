@@ -51,6 +51,16 @@ def _overrides(pairs):
     return out
 
 
+# The engine builds use. A long-lived process (the MCP server's worker) sets one here so its
+# cache carries over from one command to the next; otherwise each command starts afresh.
+SHARED_ENGINE = None
+
+
+def _engine():
+    from .document import Engine
+    return SHARED_ENGINE if SHARED_ENGINE is not None else Engine()
+
+
 def _quiet_occt():
     """Silence OCCT's console chatter (STEP writer statistics)."""
     try:
@@ -78,12 +88,11 @@ PROBE = "probe_at_"
 
 def _probes(a, ov):
     """Build the script with one tiny marker per --at reference; return (result, [(ref, frame or error)])."""
-    from .document import Engine
     src = pathlib.Path(a.script).read_text(encoding="utf-8")
     refs = list(getattr(a, "at", None) or [])
     if refs:
         src += "\n" + "".join(f"{PROBE}{k} = sphere(r=0.001, at={r})\n" for k, r in enumerate(refs))
-    res = Engine().run_source(src, ov, path=os.path.abspath(a.script)) if refs else Engine().run_file(a.script, ov)
+    res = _engine().run_source(src, ov, path=os.path.abspath(a.script)) if refs else _engine().run_file(a.script, ov)
     found = []
     for k, r in enumerate(refs):
         b = res.bodies.get(f"{PROBE}{k}")
@@ -240,8 +249,7 @@ def main(argv=None):
         serve(a.script, a.port, ov, open_browser=not a.no_browser)
         return 0
 
-    from .document import Engine
-    res = Engine().run_file(a.script, ov)
+    res = _engine().run_file(a.script, ov)
 
     if a.cmd == "view":
         from .viewer import static_page

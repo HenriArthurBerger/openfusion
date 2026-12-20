@@ -1,0 +1,22 @@
+id = "standoff_tray"
+level = 3
+bodies = ["tray"]
+prompt = """
+A mounting tray for a circuit board: a plate 100 mm along X, 70 mm along Y and 3 mm thick, on
+the bed (z = 0 to 3), centred on the origin. Four round standoffs, 6 mm across, rise from its
+top to z = 11, centred on the corners of a 58 × 49 mm rectangle around the origin (x = ±29,
+y = ±24.5). Each standoff has a 2.5 mm hole, 6 mm deep from its top, for a self-tapping screw.
+It is one solid. Name it `tray`.
+"""
+checks = """
+expect(tray, solids=1, size=(100, 70, 11))
+hole_at(tray, (29, 24.5, 9), d=2.5, depth=3)
+hole_at(tray, (-29, 24.5, 9), d=2.5, depth=3)
+hole_at(tray, (29, -24.5, 9), d=2.5, depth=3)
+hole_at(tray, (-29, -24.5, 9), d=2.5, depth=3)
+solid_at(tray, (29, 24.5, 4.5))
+empty_at(tray, (29, 24.5, 5.5))
+solid_at(tray, (31.2, 24.5, 7))
+empty_at(tray, (32.5, 24.5, 7))
+empty_at(tray, (0, 0, 7))
+"""

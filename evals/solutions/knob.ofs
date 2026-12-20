@@ -1,0 +1,8 @@
+from openfusion import *
+
+knob = cylinder(r=15, h=15)
+fillet(knob, edges=knob.edges(type="circle").max("Z"), r=2)
+shaft = cylinder(r=3, h=10.2, at=world.point(0, 0, -0.2))
+keep = box(length=8, width=4.7, height=11, at=world.point(-4, -3.2, -0.5))   # up to y = 1.5
+intersect(shaft, [keep])
+cut(knob, [shaft])

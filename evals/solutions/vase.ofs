@@ -1,0 +1,6 @@
+from openfusion import *
+
+vase = loft(sections=[profile(r=30),
+                      profile(r=40, at=world.point(0, 0, 50)),
+                      profile(r=20, at=world.point(0, 0, 120))])
+shell(vase, 2, faces=[vase.faces(facing="+Z").one()])

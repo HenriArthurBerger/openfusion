@@ -436,7 +436,8 @@ When it passes, its result lists what it measured.
 The gap between bodies a and b (each a body, a group or a list) is at least min mm (and,
 with max=, at most max mm): clearance(lid, case, min=0.2) for a lid that must drop in,
 clearance(pin, hole, min=0.1, max=0.3) for a fit. min=0 only rules out overlapping.
-Bodies that overlap fail, with the volume they share.
+Bodies that overlap fail, with the volume they share, unless min=None: then
+clearance(a, b, min=None, max=0) says they must touch or overlap.
 
 ### `no_interference(bodies, tol=0.001, warn=False)`
 

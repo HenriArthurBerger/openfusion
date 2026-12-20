@@ -1,0 +1,8 @@
+from openfusion import *
+
+plate = box(length=80, width=50, height=4, origin="center_xy")
+fillet(plate, edges=plate.edges(along="Z"), r=5)
+for x in (-34, 34):
+    for y in (-19, 19):
+        # the box's own +Z anchor: the face's centre would move as holes are cut
+        hole(plate.anchor("+Z").offset(x=x, y=y), d=3.4)

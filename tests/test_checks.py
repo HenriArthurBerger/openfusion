@@ -61,6 +61,12 @@ def test_passing_checks():
     msgs = [x.message for x in r.results[-4:]]
     assert "gap 0.2 mm" in msgs[0] and "1 pairs apart" in msgs[1]
     assert "spots checked" in msgs[2] and msgs[3].endswith("no overhang")
+    # min=None allows overlap: "they must touch or overlap"
+    r = run("probe = box(length=5, width=5, height=5, origin='center')\nclearance(probe, case, min=None, max=0)\n")
+    assert r.ok and "they overlap by" in r.results[-1].message, r.report()
+    r = run("probe = box(length=5, width=5, height=5, origin='center', at=world.point(0, 0, 100))\n"
+            "clearance(probe, case, min=None, max=0)\n")
+    assert r.results[-1].status == "error" and "more than 0" in r.results[-1].message
 
 
 def test_warn_turns_a_failure_into_a_warning():

@@ -1,0 +1,20 @@
+id = "plate_holes"
+level = 1
+bodies = ["plate"]
+prompt = """
+A flat mounting plate, 80 mm long (along X), 50 mm wide (along Y) and 4 mm thick, lying on the
+print bed (its bottom at z = 0) and centred on the origin. Four M3 clearance holes, 3.4 mm in
+diameter, go right through it, their centres 6 mm in from the two nearest edges (at x = ±34,
+y = ±19). The four vertical corner edges are rounded with a 5 mm radius. Name the part `plate`.
+"""
+checks = """
+expect(plate, solids=1, size=(80, 50, 4))
+hole_at(plate, (34, 19, 2), d=3.4)
+hole_at(plate, (-34, 19, 2), d=3.4)
+hole_at(plate, (34, -19, 2), d=3.4)
+hole_at(plate, (-34, -19, 2), d=3.4)
+solid_at(plate, (0, 0, 2))
+empty_at(plate, (39.5, 24.5, 2))
+empty_at(plate, (-39.5, -24.5, 2))
+solid_at(plate, (38, 21, 2))
+"""

@@ -1,0 +1,19 @@
+id = "gear_pair"
+level = 3
+bodies = ["pinion", "wheel"]
+prompt = """
+Two meshing spur gears, module 1.5, 20° pressure angle, both 6 mm thick and lying on the bed
+(z = 0 to 6). The pinion has 20 teeth and is centred on the origin; the wheel has 40 teeth and
+sits along +X at the right centre distance for them to mesh. Give both 0.1 mm of backlash and a
+5 mm bore. Turn the wheel so its teeth mesh with the pinion's without touching. Name them
+`pinion` and `wheel`.
+"""
+checks = """
+expect(pinion, solids=1, size=(33, 33, 6), tol=0.3)
+expect(wheel, solids=1, size=(63, 63, 6), tol=0.3)
+hole_at(pinion, (0, 0, 3), d=5)
+hole_at(wheel, (45, 0, 3), d=5)
+clearance(pinion, wheel, min=0.01, max=0.4)
+solid_at(wheel, (45 - 27, 0, 3))
+solid_at(pinion, (12, 0, 3))
+"""

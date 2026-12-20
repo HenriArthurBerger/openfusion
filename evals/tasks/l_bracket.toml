@@ -1,0 +1,23 @@
+id = "l_bracket"
+level = 2
+bodies = ["bracket"]
+prompt = """
+An L-shaped wall bracket. The base is a plate 60 mm along X, 40 mm along Y and 5 mm thick,
+lying on the bed (z = 0 to 5), centred on x = 0, running from y = 0 to y = 40. An upright wall
+rises from the base's back edge: 60 mm along X, 5 mm thick (y = 0 to 5), reaching z = 50.
+Two 5.5 mm holes go through the wall (along Y) at x = ±18, z = 35, and two 5.5 mm holes go
+through the base (along Z) at x = ±18, y = 25. The inside corner where the wall meets the top
+of the base is filleted with a 4 mm radius. It is one solid. Name it `bracket`.
+"""
+checks = """
+expect(bracket, solids=1, size=(60, 40, 50))
+hole_at(bracket, (18, 2.5, 35), d=5.5, axis="Y")
+hole_at(bracket, (-18, 2.5, 35), d=5.5, axis="Y")
+hole_at(bracket, (18, 25, 2.5), d=5.5)
+hole_at(bracket, (-18, 25, 2.5), d=5.5)
+solid_at(bracket, (0, 5.8, 5.8))
+empty_at(bracket, (0, 9, 9))
+solid_at(bracket, (0, 2.5, 48))
+empty_at(bracket, (0, 20, 20))
+min_wall(bracket, 4.5)
+"""

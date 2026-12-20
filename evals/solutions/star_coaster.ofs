@@ -1,0 +1,5 @@
+from openfusion import *
+
+coaster = shapes.star(d=100, h=5, inner=0.5)
+recess = cylinder(r=30, h=1.1, at=world.point(0, 0, 4))
+cut(coaster, [recess])

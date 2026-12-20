@@ -1,0 +1,25 @@
+id = "project_box"
+level = 3
+bodies = ["case", "lid"]
+prompt = """
+A small project box in two parts, both centred on the origin.
+The case: an open-top box 70 mm along X, 50 mm along Y and 30 mm tall, on the bed (z = 0 to
+30), with 2 mm walls and a 2 mm floor. The lid: a 2 mm plate, 70 × 50 mm, resting on top of
+the case (z = 30 to 32), with a lip underneath it that drops 3 mm into the case's opening (z =
+27 to 30). The lip is a rectangular ring 1.5 mm thick whose outside leaves 0.25 mm of
+clearance to the case's inside walls all round. Name the parts `case` and `lid`.
+"""
+checks = """
+expect(case, solids=1, size=(70, 50, 30))
+expect(lid, solids=1, size=(70, 50, 5))
+no_interference([case, lid])
+min_wall(case, 1.8)
+empty_at(case, (0, 0, 15))
+solid_at(case, (0, 0, 1))
+solid_at(case, (34, 0, 15))
+empty_at(lid, (0, 0, 28.5))
+solid_at(lid, (32.25, 0, 28.5))
+lip_ = copy(lid)
+cut(lip_, [box(length=200, width=200, height=50, origin="center_xy", at=world.point(0, 0, 30))])
+clearance(lip_, case, min=0.2, max=0.3)
+"""
