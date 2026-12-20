@@ -415,6 +415,18 @@ export class Viewport {
     }
   }
 
+  // The camera as it is (kept per tab), and putting it back.
+  getView() { return { p: this.camera.position.toArray(), t: this.controls.target.toArray() }; }
+
+  setView(v) {
+    if (!v) return;
+    this.anim = null;
+    this.camera.position.fromArray(v.p); this.controls.target.fromArray(v.t);
+    const d = this.camera.position.distanceTo(this.controls.target);
+    this.camera.near = d / 200; this.camera.far = d * 40; this.camera.updateProjectionMatrix();
+    this.controls.update();
+  }
+
   // Fit everything, keeping the current direction (or a named one).
   frame(view) {
     const box = this.bbox; if (!box) return;

@@ -42,6 +42,22 @@ export class ScriptEditor {
   markDirty(d) {
     this.dirty = d;
     $("editor-state").textContent = d ? "Unsaved changes (Cmd+S)" : "In sync with the file";
+    if (this.app.renderTabs) this.app.renderTabs();      // the tab's unsaved mark
+  }
+
+  // what a tab leaves behind when another one is shown: its edits that aren't saved yet
+  stash() { return this.dirty ? { text: this.view.state.doc.toString(), base: this.base, loaded: this.loaded } : null; }
+
+  // another tab is shown: its own unsaved edits if it had any, else its file
+  restore(kept, text, hash) {
+    if (!kept) { this.markDirty(false); this.load(text, hash); return; }
+    this.dirty = false;
+    this.setting = true;
+    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: kept.text }, selection: EditorSelection.cursor(0) });
+    this.setting = false;
+    this.base = kept.base; this.loaded = kept.loaded;
+    this.markDirty(true);
+    if (text !== kept.loaded) $("editor-state").textContent = "The file changed; save to overwrite or reload";
   }
 
   load(text, hash) {

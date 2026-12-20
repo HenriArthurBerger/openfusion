@@ -224,11 +224,32 @@ in a field updates the ghost. The arrows only change the dialog's numbers; one s
   (with its length) and face (kind and area) it defines, by name, in three tabs with a filter. Hover a
   row and it lights up in the view; click to select it and copy its reference (`plate.face("+Z")`,
   `s.edge("l1")`), ready to paste into a field or the script.
-- **Documents** (click the file name under OpenFusion, or ⌘⇧O): rename the open part, save a copy under
-  another name (and carry on in it, or stay), make a new part, and open any part next to it, in
-  Documents/OpenFusion, from the recent list or the examples. Parts are saved on every change, so there
-  is no Save; ⌘S says so (or saves the script pane), and ⌘⇧S saves a copy. In the Mac app the native
-  Open and Save dialogs are there as well.
+- **File menu** (**File ▾** under OpenFusion): New part…, Open… (⌘O), Save a copy as… (⌘⇧S),
+  Documents…, recent parts, the examples, Export… and Close tab. In the browser, Open, New and Save a
+  copy as show OpenFusion's own **file browser**: places on the left (home, Documents, the OpenFusion
+  parts folder, the folders of the open tabs) and recent parts, the folder's sub-folders and `.ofs`
+  parts on the right (click a folder to go in, ↑ or Backspace to go up, or type a path and press
+  Enter). Open takes several parts at once (Ctrl/⌘-click); New and Save a copy as take a name in the
+  folder you're in, and ask before replacing a part. The browser only ever lists folders and `.ofs`
+  files, by name: the server reads no other file, a link named `x.ofs` that points at some other file
+  is left out and refused, and the listing answers only the app's own page on this computer (the same
+  checks as every other request: addressed to 127.0.0.1, sent by a page served from this computer,
+  carrying the token of this launch; see `openfusion/localserver.py`). The desktop app uses the system's
+  Open and Save dialogs instead, and this browser where the window system has none.
+- **Tabs.** Every part you open or create gets its own tab above the view, with its own model, undo
+  history, timeline marker and script, and saves to its own file. Click a tab (or Alt+PgDn / Alt+PgUp)
+  to switch: the view, timeline, parameters and script pane swap over, and each tab keeps where its
+  camera was. **+** at the end makes or opens a part; × (or a middle click) closes a tab, and closing
+  the last one shows the start screen. Parts are saved on every change, so there is no Save; ⌘S says so
+  (or saves the script pane). A tab shows **●** when it has changes that are not in its file: edits in
+  the script pane you haven't saved, or a change the disk refused (the red banner explains); closing
+  such a tab asks first, and so does leaving the page. Tabs live in the running `openfusion gui`, so a
+  reload keeps them; a request answered after you switched tabs still goes to the part it was for.
+  While a tool is open, finish or cancel it before switching.
+- **Documents** (File › Documents, or ⌘⇧O): rename the part in this tab, save a copy under another name
+  next to it (and carry on in it, or stay), make a new part, and open any part next to it, in
+  Documents/OpenFusion, from the recent list or the examples (each opens in its own tab). Saving a copy
+  and carrying on moves the tab to the copy, undo history and all; the original stays as it was.
 - **Scale** is uniform by default; click **🔗 Uniform** beside the factors to give X, Y and Z each their
   own value (`scale(body, (1, 2, 0.5))`).
 - **A name used twice.** If a script assigns the same variable to two steps (`extrude1 = ...` twice),
@@ -667,8 +688,10 @@ numbers match what a slicer reports. Exported meshes close any gap a face's tria
 ## The Mac app (for sharing)
 
 OpenFusion also runs as a normal Mac app in its own window: a start screen (new part, open,
-recent files, examples), native Open and Save dialogs, a File menu, exports saved where you
-choose, and double-click to open `.ofs` files from Finder.
+recent files, examples), parts in tabs (as in the browser), native Open and Save dialogs (Open
+takes several parts at once, each in its own tab), a File menu (Close Tab ⌘W, and Next/Previous
+Tab ⌃Tab / ⌃⇧Tab under View), exports saved where you choose, and double-click to open `.ofs`
+files from Finder (each in a tab).
 
 **Try the window from your venv first** (quick check, nothing is bundled):
 
@@ -676,6 +699,11 @@ choose, and double-click to open `.ofs` files from Finder.
 pip install -e ".[app]"      # adds pywebview, the native window
 openfusion app               # start screen; or: openfusion app part.ofs
 ```
+
+On Linux the window needs GTK or Qt bindings as well (for example `pip install "pywebview[qt]"`,
+or your distribution's `python3-gi` and WebKitGTK packages in a venv made with
+`--system-site-packages`). Where the window system offers no native file dialog, Open, New and
+Save a copy as use the app's own file browser instead.
 
 **Build the app to share** (Apple Silicon, macOS 12+; about 10 minutes the first time):
 
@@ -745,7 +773,7 @@ openfusion/
   viewer/        read-only live and static viewer (three.js r128 vendored, MIT)
   gui/server.py  the modeling app's server: sessions, undo, preview, file watching
   gui/sketchsrc.py  reads a sketch statement back apart for the app's sketch mode
-  gui/workspace.py  documents: start screen, open/new/recent, examples, rename, save a copy
+  gui/workspace.py  documents: tabs, start screen, open/new/recent, examples, rename, save a copy, folder browsing
   app.py         the desktop app: native window (pywebview), dialogs, File menu, Finder opens
   gui/static/    the app's built frontend (three.js, CodeMirror; licenses in app.js.LEGAL.txt)
   cli.py         openfusion command

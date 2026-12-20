@@ -516,6 +516,7 @@ def _statement(text: str, name: str) -> str:
 
 # ===================================================================== HTTP
 TOKEN_HEADER = "X-OpenFusion-Token"
+DOC_HEADER = "X-OpenFusion-Doc"        # the tab a request is for (the page's current tab)
 
 
 def page_with_token(html: bytes, token: str) -> bytes:
@@ -525,7 +526,7 @@ def page_with_token(html: bytes, token: str) -> bytes:
 
 
 def make_handler(target):
-    """HTTP handler for a Workspace (desktop app: documents can switch) or a single Session.
+    """HTTP handler for a Workspace (open tabs, one active) or a single Session.
 
     Every request must be addressed to this computer (no DNS rebinding), and every POST must
     come from a page on this computer and carry the token this launch put in index.html: the
@@ -581,12 +582,15 @@ def make_handler(target):
                 return self.send(404, {"error": "not found"})
             if p == "/api/version":
                 return self.send(200, {"version": ws.version()})
-            if p == "/api/state":
+            if p == "/api/state":           # always the active tab: the app's menus can switch it
                 try:
                     return self.send(200, ws.state())
                 except Exception as e:
                     return self.send(500, internal_error(ws.session, p, e))
-            s = ws.session
+            try:
+                s = ws.doc(self.headers.get(DOC_HEADER))
+            except se.EditError as e:
+                return self.send(409, {"error": str(e)})
             if s is None and p.startswith("/api/"):
                 return self.send(409, {"error": "open a part first"})
             if p in ("/api/export", "/api/export_info"):
@@ -612,17 +616,25 @@ def make_handler(target):
                 req = json.loads(self.rfile.read(n) or b"{}")
             except Exception:
                 return self.send(400, {"error": "bad JSON"})
-            s = ws.session
+            doc = self.headers.get(DOC_HEADER) or None
+            s = None
+            if not p.startswith("/api/file/"):
+                try:
+                    s = ws.doc(doc)
+                except se.EditError as e:              # the page's tab was closed meanwhile
+                    return self.send(409, {"error": str(e)})
+                if s is None:
+                    return self.send(409, {"error": "open a part first"})
             try:
                 if p.startswith("/api/file/"):
-                    out = ws.file_action(p, req)
-                elif s is None:
-                    return self.send(409, {"error": "open a part first"})
+                    out = ws.file_action(p, req, doc)
                 else:
                     out = route(s, p, req)
+                    if isinstance(out, dict) and isinstance(out.get("state"), dict):
+                        out["state"] = ws.state(s)          # with the tabs, for the page
             except se.EditError as e:
                 deps = None
-                if p == "/api/delete" and "used by" in str(e):
+                if p == "/api/delete" and s is not None and "used by" in str(e):
                     deps = se.dependents(s.text, req.get("name"))
                 return self.send(400, {"error": str(e), "dependents": deps})
             except KeyError as e:
@@ -735,30 +747,32 @@ def route(s: Session, p: str, req: dict):
 
 
 def watch_forever(ws):
-    """Pick up edits made in another editor to whatever document is open."""
+    """Pick up edits made in another editor to any open tab's part."""
     def loop():
         while True:
-            try:
-                s = ws.session
-                if s is not None and s.check_disk():
-                    print(f"[{time.strftime('%H:%M:%S')}] picked up an edit from another editor", flush=True)
-            except Exception as e:
-                print("watch error:", e, flush=True)
+            for s in list(ws.docs):
+                try:
+                    if s.check_disk():
+                        print(f"[{time.strftime('%H:%M:%S')}] picked up an edit to {os.path.basename(s.path)} from another editor", flush=True)
+                except Exception as e:
+                    print("watch error:", e, flush=True)
             time.sleep(0.3)
     threading.Thread(target=loop, daemon=True).start()
 
 
-def make_server(path: str, port: int = 8770):
-    """The GUI server for one part, not yet serving (port 0 picks a free port)."""
+def make_server(path: str, port: int = 8770, support_dir=None):
+    """The GUI server, starting with one part open (more open as tabs), not yet serving
+    (port 0 picks a free port)."""
     from .workspace import Workspace
     if not os.path.exists(path):
         raise SystemExit(f"no such file: {path}")
-    ws = Workspace(Session(path))
+    ws = Workspace(Session(path), support_dir=support_dir)
     return LocalServer(("127.0.0.1", port), make_handler(ws)), ws
 
 
 def serve(path: str, port: int = 8770, open_browser: bool = True):
     srv, ws = make_server(path, port)
+    ws._remember(ws.session.path)          # File › Open recent lists it next time
     watch_forever(ws)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"OpenFusion GUI: {url}\nEditing {ws.session.path} (Ctrl+C to stop)", flush=True)

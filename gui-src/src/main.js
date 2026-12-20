@@ -1,5 +1,5 @@
 // OpenFusion modeling app.
-import { $, esc, get, post, q, toast } from "./api.js";
+import { $, esc, get, post, q, setDoc, toast } from "./api.js";
 import { Viewport } from "./viewport.js";
 import { ViewCube } from "./viewcube.js";
 import { Dialog } from "./dialog.js";
@@ -11,6 +11,8 @@ import { ExportPanel, quickExport } from "./exporter.js";
 import { ParamsPanel } from "./params.js";
 import { AttributesPanel } from "./attrs.js";
 import { DocumentsPanel } from "./docs.js";
+import { FileBrowser } from "./filebrowser.js";
+import { askConfirm } from "./confirm.js";
 import { SettingsPanel, apply as applyNav, load as loadNav } from "./settings.js";
 
 const IDLE_HINT = "Click a face or edge to select it; double-click selects the body. Drag a box to select (→ inside, ← touching). Right-drag orbits, two fingers pan, pinch or wheel zooms.";
@@ -21,6 +23,8 @@ class App {
     this.cube = new ViewCube($("viewcube"), this.vp, $("home-view"));
     this.state = null; this.dialog = null; this.filter = "auto"; this.selection = [];
     this.editor = null; this.version = -1; this.exporter = null;
+    this.docId = null; this.tabs = []; this.tabView = new Map();     // per tab: camera, hidden bodies, script-pane edits
+    window.addEventListener("beforeunload", (e) => { if (this.anyUnsaved()) { e.preventDefault(); e.returnValue = ""; } });
     this.buildToolbar(); this.bindViewport(); this.bindKeys(); this.bindChrome(); this.buildHelp();
     this.vp.onFrame.push(() => {
       const local = this.vp.localFrame && this.vp.localStep;
@@ -79,23 +83,34 @@ class App {
   }
 
   setState(st, first = false) {
+    if (st.doc && st.active === false) return;     // an answer about a tab that is no longer shown
     this.version = st.version;
     document.body.classList.toggle("in-app", !!st.app);
-    if (st.start) { this.state = st; this.showStart(st); return; }
+    this.tabs = st.tabs || [];
+    if (st.start) { this.stashTab(); this.docId = null; setDoc(null); this.state = st; this.showStart(st); this.renderTabs(); return; }
     $("start").hidden = true;
     if (!this.askedNav && !loadNav()) { this.askedNav = true; setTimeout(() => this.openSettings(true), 0); }   // once, on first start
-    if (this.openFile !== st.file) {          // another document: start fresh
+    let restore = null, switched = false;
+    if (this.docId !== (st.doc || null)) {          // another tab: start fresh, or where that tab was left
+      this.stashTab(); switched = true;
       if (this.openFile !== undefined) first = true;
+      this.docId = st.doc || null; setDoc(this.docId);
       this.openFile = st.file;
       if (this.dialog) this.closeDialog();
       if (this.exporter) this.closeExport();
+      if (this.attrs) this.closeAttrs();
       this.selection = []; this.vp.hidden.clear(); this.showRemoved = false;
       this.state = st; this.loadOpacity();
+      restore = this.tabView.get(this.docId) || null;
+      if (restore) { for (const id of restore.hidden) this.vp.hidden.add(id); }
+    } else if (this.openFile !== st.file) {         // the same tab, saved under another name
+      this.openFile = st.file; this.state = st; this.loadOpacity();
     }
     this.state = st;
-    $("file").textContent = st.file.split(/[\\/]/).pop(); $("file").title = st.app ? `${st.file}\nClick for the File menu` : st.file;
-    document.title = `${$("file").textContent} · OpenFusion`;
-    if (!this.dialog) this.vp.setScene(st.scene, { keepCamera: !first });
+    $("file").textContent = "File"; $("file").title = `File: new, open, save a copy, recent parts, close tab\n${st.file}`;
+    document.title = `${st.file.split(/[\\/]/).pop()} · OpenFusion`;
+    if (!this.dialog) this.vp.setScene(st.scene, { keepCamera: !first || !!restore });
+    if (restore && restore.cam) this.vp.setView(restore.cam);
     this.renderBodies(); this.renderParams(); this.renderTimeline();
     if (this.paramsPanel) this.paramsPanel.render();
     if (this.attrs && !this.dialog) this.attrs.render();
@@ -104,8 +119,7 @@ class App {
     $("redo").disabled = !st.redo; $("redo").title = st.redo ? `Redo ${st.redo} (⇧${undoKey})` : "Nothing to redo";
     this.setPerf(st.ms);
     const d = st.desc, sc = st.scene;
-    if (st.save_error) this.banner(st.save_error, true, { label: "Save a Copy As…",
-      run: () => (this.state.app ? this.fileAction("save_as", { choose: true, open: true }) : this.openDocs()) });
+    if (st.save_error) this.banner(st.save_error, true, { label: "Save a Copy As…", run: () => this.saveCopy() });
     else if (!d.ok) this.banner(`The script has a syntax error (${d.error}). Showing the last version that worked until you fix it in the script pane.`, true);
     else if (sc.script_error) this.banner(`The script stopped at line ${sc.script_error_line}: ${sc.script_error}`, true);
     else if (d.shadowed && d.shadowed.length) {
@@ -120,7 +134,8 @@ class App {
     }
     else if (!d.gui) this.banner(`Code-only mode: line ${d.blockers.join(", ")} uses code the timeline cannot show (a loop or function). New features still work; edit existing ones in the script.`);
     else this.banner(null);
-    if (this.editor) this.editor.load(st.text, st.hash);
+    if (this.editor) switched ? this.editor.restore(restore && restore.editor, st.text, st.hash) : this.editor.load(st.text, st.hash);
+    this.renderTabs();
     const ids = new Set(sc.bodies.map((b) => b.id));
     this.selection = this.selection.filter((s) => ids.has(s.body) && (s.kind === "body" || this.vp.faceMeshes.some((m) => m.userData.ref === s.ref) || this.vp.edgeLines.some((l) => l.userData.ref === s.ref)));
     this.vp.setSelected(this.selection.map((s) => s.key));
@@ -128,7 +143,7 @@ class App {
     if (this.exporter) this.exporter.load();
   }
 
-  // ------------------------------------------------------------------ documents (desktop app)
+  // ------------------------------------------------------------------ documents and tabs
   showStart(st) {
     const el = $("start");
     document.title = "OpenFusion";
@@ -143,7 +158,7 @@ class App {
     el.innerHTML = `<div class="st-card" role="dialog" aria-label="Start">
       <div class="st-head"><svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true"><path d="M16 3 28 10v12L16 29 4 22V10z" fill="var(--accent)"/><path d="M16 3 28 10 16 17 4 10z" fill="color-mix(in srgb, var(--accent) 70%, white)"/></svg>
         <div><b>OpenFusion</b><span>Parametric parts for 3D printing</span></div></div>
-      <div class="st-actions"><button type="button" class="primary" id="st-new">New part <kbd>${mod}N</kbd></button>
+      <div class="st-actions"><button type="button" class="primary" id="st-new">New part${st.app ? ` <kbd>${mod}N</kbd>` : ""}</button>
         <button type="button" id="st-open">Open… <kbd>${mod}O</kbd></button></div>
       <div class="st-cols">
         <section><h2>Recent</h2>${recent ? `<ul>${recent}</ul>` : `<p class="st-empty">Parts you open show up here.</p>`}</section>
@@ -151,8 +166,8 @@ class App {
           <p class="st-note">Examples open as a copy in Documents/OpenFusion.</p></section>
       </div></div>`;
     el.hidden = false;
-    $("st-new").onclick = () => this.fileAction("new");
-    $("st-open").onclick = () => this.fileAction("open");
+    $("st-new").onclick = () => this.newPart();
+    $("st-open").onclick = () => this.openPart();
     el.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => this.fileAction("open", { path: b.dataset.open })));
     el.querySelectorAll("[data-example]").forEach((b) => (b.onclick = () => this.fileAction("example", { name: b.dataset.example })));
   }
@@ -161,30 +176,124 @@ class App {
     this.closeMenus();
     try {
       const out = await post("/api/file/" + act, body);
+      if (out.browse) { this.browse(out.browse); return out; }     // the app has no native dialog here
       if (out.cancelled) return out;
       await this.refresh();
       return out;
     } catch (e) { toast(e.message, true); return null; }
   }
 
+  // New / Open / Save a Copy As: the system's dialogs in the desktop app, the page's own file browser in a browser
+  newPart() { return this.state?.app ? this.fileAction("new") : this.browse("new"); }
+  openPart() { return this.state?.app ? this.fileAction("open") : this.browse("open"); }
+  saveCopy() {
+    if (!this.state || this.state.start) return;
+    return this.state.app ? this.fileAction("save_as", { choose: true, open: true }) : this.browse("save_as");
+  }
+
+  browse(mode) {
+    this.closeMenus(); this.closeDocs(); this.closeFiles();
+    const name = mode === "save_as" && this.openFile ? this.openFile.split(/[\\/]/).pop().replace(/\.ofs$/i, "") + " copy" : "";
+    this.files = new FileBrowser(this, mode, { name });
+  }
+
+  closeFiles() { if (this.files) { this.files.close(); this.files = null; } }
+
   async fileMenu() {
-    if (!this.state || !this.state.app) return;
+    if (!this.state) return;
     let recent = [], examples = [];
     try { const r = await post("/api/file/recent", {}); recent = r.recent; examples = r.examples; } catch (e) { /* offline */ }
-    const mod = IS_MAC ? "⌘" : "Ctrl+";
+    const mod = IS_MAC ? "⌘" : "Ctrl+", app = this.state.app, open = new Set(this.tabs.map((t) => t.path));
     const b = $("file").getBoundingClientRect();
     this.contextMenu("File", [
-      [`New part…   ${mod}N`, () => this.fileAction("new")],
-      [`Open…   ${mod}O`, () => this.fileAction("open")],
+      [`New part…${app ? `   ${mod}N` : ""}`, () => this.newPart()],
+      [`Open…   ${mod}O`, () => this.openPart()],
+      [`Save a copy as…   ⇧${mod}S`, () => this.saveCopy()],
+      [`Documents (rename, nearby parts)…   ⇧${mod}O`, () => this.openDocs()],
       null,
-      ...recent.filter((r) => r.path !== this.openFile).slice(0, 6).map((r) => [`Open ${r.name}`, () => this.fileAction("open", { path: r.path })]),
+      ...recent.filter((r) => !open.has(r.path)).slice(0, 6).map((r) => [`Open recent: ${r.name}`, () => this.fileAction("open", { path: r.path })]),
       null,
       ...examples.map((x) => [`Example: ${x.name}`, () => this.fileAction("example", { name: x.name })]),
       null,
-      ["Show in Finder", () => this.fileAction("reveal")],
+      app ? [IS_MAC ? "Show in Finder" : "Show in folder", () => this.fileAction("reveal")] : false,
       [`Export…   ${keyLabel("Shift+E")}`, () => this.openExport()],
-      ["Close part", () => this.fileAction("close")],
+      [`Close tab${app ? `   ${mod}W` : ""}`, () => this.closeTab()],
     ], b.left, b.bottom + 4);
+  }
+
+  // ---- tabs: one per open part, each with its own file, model, undo history and timeline
+  tabUnsaved(t) {
+    if (t.unsaved) return true;                              // the last change couldn't be written to the file
+    if (t.id === this.docId) return !!(this.editor && this.editor.dirty);
+    const v = this.tabView.get(t.id);
+    return !!(v && v.editor);                                // script-pane edits not saved yet
+  }
+
+  anyUnsaved() { return this.tabs.some((t) => this.tabUnsaved(t)); }
+
+  stashTab() {
+    if (!this.docId || !this.state || this.state.start) return;
+    if (!this.tabs.some((t) => t.id === this.docId)) { this.tabView.delete(this.docId); return; }     // it was closed
+    this.tabView.set(this.docId, { cam: this.vp.getView(), hidden: [...this.vp.hidden], editor: this.editor ? this.editor.stash() : null });
+  }
+
+  renderTabs() {
+    const el = $("doctabs");
+    if (!el) return;
+    const mod = IS_MAC ? "⌘" : "Ctrl+";
+    el.innerHTML = this.tabs.map((t) => {
+      const un = this.tabUnsaved(t), cur = t.id === this.docId;
+      return `<div class="dt${cur ? " cur" : ""}${un ? " unsaved" : ""}" role="tab" aria-selected="${cur}" tabindex="${cur ? 0 : -1}" data-tab="${esc(t.id)}"
+        title="${esc(t.path)}${un ? (t.unsaved ? "\nNot saved: " + esc(t.save_error || "") : "\nScript pane has unsaved edits") : ""}">
+        <span class="dt-nm">${esc(t.name)}</span>${un ? `<span class="dt-dot" aria-label="unsaved changes">●</span>` : ""}
+        <button type="button" class="dt-x" data-close="${esc(t.id)}" aria-label="Close ${esc(t.name)}" title="Close tab">×</button></div>`;
+    }).join("") + `<button type="button" class="dt-add" id="dt-add" aria-label="New or open a part" title="New part or open one (${mod}O)">+</button>`;
+    el.querySelectorAll("[data-tab]").forEach((d) => {
+      d.onclick = (e) => { if (!e.target.closest("[data-close]")) this.switchTab(d.dataset.tab); };
+      d.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); this.closeTab(d.dataset.tab); } };
+      d.onkeydown = (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); this.nextTab(e.key === "ArrowRight" ? 1 : -1, true); }
+        if (e.key === "Delete") { e.preventDefault(); this.closeTab(d.dataset.tab); }
+      };
+    });
+    el.querySelectorAll("[data-close]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); this.closeTab(b.dataset.close); }));
+    $("dt-add").onclick = (e) => {
+      e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      this.contextMenu("Part", [["New part…", () => this.newPart()], [`Open…   ${mod}O`, () => this.openPart()]], r.left, r.bottom + 4);
+    };
+  }
+
+  async switchTab(id, focus = false) {
+    if (!id || id === this.docId) return;
+    if (this.dialog) { toast("Finish or cancel the open tool first (Enter or Esc)", true); return; }
+    this.closeMenus();
+    await this.fileAction("switch", { id });
+    if (focus) { const t = document.querySelector(`#doctabs [data-tab="${CSS.escape(id)}"]`); if (t) t.focus(); }
+  }
+
+  nextTab(step, focus = false) {
+    if (this.tabs.length < 2) return;
+    const i = this.tabs.findIndex((t) => t.id === this.docId);
+    this.switchTab(this.tabs[(i + step + this.tabs.length) % this.tabs.length].id, focus);
+  }
+
+  async closeTab(id = this.docId) {
+    const t = this.tabs.find((x) => x.id === id);
+    if (!t) return;
+    if (this.tabUnsaved(t)) {
+      const why = t.unsaved
+        ? `The last changes to ${t.name} couldn't be written to its file${t.recovery ? ` (a copy is in ${t.recovery})` : ""}. Closing the tab drops them.`
+        : `${t.name} has edits in the script pane that aren't saved. Closing the tab drops them.`;
+      const ok = await askConfirm({ title: `Close ${t.name}?`, message: why, ok: "Close without saving", cancel: "Keep it open", danger: true });
+      if (!ok) return;
+    }
+    if (id === this.docId) {
+      if (this.dialog) this.closeDialog();
+      if (this.editor) this.editor.markDirty(false);
+    }
+    this.tabView.delete(id);
+    await this.fileAction("close", { id });
   }
 
   async action(path, body) {
@@ -670,7 +779,6 @@ class App {
   // opening, creating, renaming and copying parts (click the file name, or ⌘⇧O)
   openDocs() {
     this.closeMenus();
-    if (this.state?.start && !this.state.app) return;
     if (this.docs) this.docs.close();
     this.docs = new DocumentsPanel(this);
   }
@@ -933,7 +1041,7 @@ class App {
     $("nav-pan").addEventListener("click", () => this.setNavTool("pan"));
     $("nav-orbit").addEventListener("click", () => this.setNavTool("orbit"));
     $("export-btn").addEventListener("click", (e) => { e.stopPropagation(); this.exporter ? this.closeExport() : this.openExport(); });
-    $("file").addEventListener("click", (e) => { e.stopPropagation(); this.openDocs(); });
+    $("file").addEventListener("click", (e) => { e.stopPropagation(); this.fileMenu(); });
     $("params-btn").addEventListener("click", (e) => { e.stopPropagation(); this.paramsPanel ? this.closeParams() : this.openParams(); });
     $("params-btn").title = `Parameters: names for sizes, used as P.name (${keyLabel("Shift+V")})`;
     $("params-edit").addEventListener("click", () => this.openParams());
@@ -981,7 +1089,8 @@ class App {
         <section><h2>View</h2><table>${rows(VIEW_KEYS.map(([k, , l]) => [viewKeyLabel(k), l]))}</table>
           <h2>Mouse and trackpad</h2><table>${rows([["Click", "Select a face or edge (double-click: the body)"], ["Drag →", "Box: select what is inside"], ["Drag ←", "Box: select what it touches"],
             ["Right-drag", "Orbit"], ["Right-click", "Body menu"], ["Two fingers", "Pan"], ["⇧ + two fingers", "Orbit"], ["Pinch / wheel", "Zoom at the pointer"], ["Middle-drag", "Pan"]])}</table>
-          <h2>Everywhere</h2><table>${rows([[cmd + "Z", "Undo"], ["⇧" + cmd + "Z", "Redo"], [cmd + "E", "Script pane"], [cmd + "S", "Save the script pane"], ["⇧" + cmd + "O", "Documents: open, new, rename, save a copy"], ["⇧" + cmd + "S", "Save a copy"],
+          <h2>Everywhere</h2><table>${rows([[cmd + "Z", "Undo"], ["⇧" + cmd + "Z", "Redo"], [cmd + "E", "Script pane"], [cmd + "S", "Save the script pane"], [cmd + "O", "Open parts (each in a tab)"], ["⇧" + cmd + "S", "Save a copy as"], ["⇧" + cmd + "O", "Documents: rename, nearby parts"],
+            ["Alt+PgDn / PgUp", "Next / previous tab"],
             ["Enter", "OK in a tool"], ["Esc", "Cancel / clear selection"], ["Tab", "Next field (over the view: next snap point)"], ["Delete", "Delete the selected body's feature"], [keyLabel("Shift+E"), "Export"], [keyLabel("Shift+V"), "Parameters"], ["?", "This sheet"]])}</table></section>
       </div></div>`;
     $("help").addEventListener("click", (e) => { if (e.target.id === "help" || e.target.id === "help-close") this.toggleHelp(false); });
@@ -1023,13 +1132,14 @@ class App {
       if (cmd && ev.key.toLowerCase() === "e") { ev.preventDefault(); if (!this.state?.start) this.toggleEditor(); return; }
       if (cmd && ev.shiftKey && ev.key.toLowerCase() === "o") { ev.preventDefault(); this.docs ? this.closeDocs() : this.openDocs(); return; }
       if (cmd && ev.shiftKey && ev.key.toLowerCase() === "s" && this.state && !this.state.start) {
-        ev.preventDefault();
-        if (this.state.app) this.fileAction("save_as", { choose: true, open: true }); else this.openDocs();
-        return;
+        ev.preventDefault(); this.saveCopy(); return;
       }
-      if (cmd && this.state?.app && !ev.shiftKey && (ev.key.toLowerCase() === "n" || ev.key.toLowerCase() === "o")) {
-        ev.preventDefault(); this.fileAction(ev.key.toLowerCase() === "n" ? "new" : "open"); return;
-      }
+      // Open works everywhere; a browser keeps Ctrl+N, Ctrl+W and Ctrl+Tab for itself, the app doesn't
+      if (cmd && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "o") { ev.preventDefault(); this.openPart(); return; }
+      if (cmd && this.state?.app && !ev.shiftKey && ev.key.toLowerCase() === "n") { ev.preventDefault(); this.newPart(); return; }
+      if (cmd && this.state?.app && !ev.shiftKey && ev.key.toLowerCase() === "w") { ev.preventDefault(); this.closeTab(); return; }
+      if (ev.ctrlKey && ev.key === "Tab" && this.state?.app) { ev.preventDefault(); this.nextTab(ev.shiftKey ? -1 : 1); return; }
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && (ev.key === "PageDown" || ev.key === "PageUp")) { ev.preventDefault(); this.nextTab(ev.key === "PageDown" ? 1 : -1); return; }
       if (this.state?.start) return;     // the start screen has no tools
       if (!inCode && name) {
         // operations: Control+letter (Mac) / Alt+letter
@@ -1051,6 +1161,7 @@ class App {
         if (!$("help").hidden) return this.toggleHelp(false);
         if (this.settings) { this.closeSettings(); return; }
         if (this.vp.navTool && !this.dialog) { this.setNavTool(this.vp.navTool); return; }
+        if (this.files) { this.closeFiles(); return; }
         if (this.docs) { this.closeDocs(); return; }
         if (this.paramsPanel) { this.closeParams(); return; }
         if (this.attrs && !this.dialog) { this.closeAttrs(); return; }

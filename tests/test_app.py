@@ -142,13 +142,15 @@ def test_every_menu_item_and_native_dialog(fake_webview, tmp_path, monkeypatch):
         seen["opened"] = w.title
         act("Open")                                    # cancelled: stays on a.ofs
         seen["dialog_dir"] = w.last_dialog[1]
-        act("Show in Finder")
+        act("Show in")
         act("Export")
         menus["View"].items[0].function()
         menus["Help"].items[0].function()
         seen["js"] = list(w.js)
-        act("Close Part")
-        seen["closed"] = w.title
+        act("Close Tab")                               # the page asks first if the tab has unsaved changes
+        seen["close_js"] = w.js[-1]
+        menus["View"].items[2].function()              # Next Tab
+        seen["next_js"] = w.js[-1]
         # a failing action becomes a toast in the page
         monkeypatch.setattr(app.Workspace, "file_action", lambda self, p, req: (_ for _ in ()).throw(RuntimeError("no disk")))
         act("Open")
@@ -160,7 +162,7 @@ def test_every_menu_item_and_native_dialog(fake_webview, tmp_path, monkeypatch):
     assert ran and ran[0][-1] in (str(part), str(tmp_path))
     assert any("openExport" in j for j in seen["js"]) and any("toggleEditor" in j for j in seen["js"])
     assert any("toggleHelp(true)" in j for j in seen["js"])
-    assert seen["closed"] == "OpenFusion"
+    assert "closeTab()" in seen["close_js"] and "nextTab(1)" in seen["next_js"]
     assert "ofToast" in seen["toast"] and "no disk" in seen["toast"]
 
 

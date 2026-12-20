@@ -12,7 +12,7 @@
 <body>
 <div class="app" id="app">
   <header class="top">
-    <div class="brand"><b>OpenFusion</b><button class="file" id="file" type="button" title="File"></button></div>
+    <div class="brand"><b>OpenFusion</b><button class="file" id="file" type="button" title="File" aria-haspopup="menu"></button></div>
     <nav class="tools" id="tools" aria-label="Tools"></nav>
     <div class="top-right">
       <button id="undo" disabled>Undo</button>
@@ -24,6 +24,7 @@
       <button id="help-btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
     </div>
   </header>
+  <nav class="doctabs" id="doctabs" role="tablist" aria-label="Open parts"></nav>
 
   <aside class="browser" aria-label="Browser">
     <section>
@@ -94,6 +95,8 @@
 <div class="help" id="help" hidden></div>
 <div class="pp" id="params-panel" hidden></div>
 <div class="pp" id="docs-panel" hidden></div>
+<div class="pp" id="files-panel" hidden></div>
+<div class="confirm" id="confirm" hidden></div>
 <div class="pp" id="settings-panel" hidden></div>
 <script src="/static/app.js"></script>
 </body>

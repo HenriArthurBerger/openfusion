@@ -44,8 +44,8 @@ h2 .unit { text-transform: none; letter-spacing: 0; font: 11px var(--text); }
 
 .app { height: 100%; display: grid;
   grid-template-columns: 260px minmax(0, 1fr) auto;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: "top top top" "browser stage editor" "timeline timeline timeline"; }
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "top top top" "tabs tabs tabs" "browser stage editor" "timeline timeline timeline"; }
 
 /* top bar: a ribbon of tool groups, big buttons with icons, group name opens all its tools */
 .top { grid-area: top; display: flex; align-items: stretch; gap: 16px; padding: 4px 12px;
@@ -226,7 +226,6 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; outline:
 @media (max-width: 1180px) {
   .rbtn { min-width: 46px; }
   .rbtn span { display: none; }
-  .brand .file { display: none; }
 }
 @media (max-width: 900px) {
   body { overflow: auto; }
@@ -283,7 +282,8 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; outline:
 #export-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 
 /* file name: a File menu in the desktop app */
-.brand .file { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; border-bottom: 1px dashed var(--rule); }
+.brand .file { border: 0; background: none; padding: 0 2px; text-align: left; cursor: pointer; font: 500 12.5px var(--text); color: var(--ink-2); }
+.brand .file::after { content: " ▾"; font-size: 10px; }
 .brand .file:hover { color: var(--ink); }
 body.in-app .brand .file:hover { color: var(--accent); }
 
@@ -510,3 +510,68 @@ button.danger { color: var(--err); border-color: var(--err); }
 .st-presets button span { white-space: normal; }
 .st-presets button[aria-pressed="true"] { background: color-mix(in srgb, var(--sel) 12%, var(--raise)); color: var(--ink); }
 .st-presets button[aria-pressed="true"] span { color: var(--ink-2); }
+
+/* tabs: one per open part (its own file, model, undo history and timeline) */
+.doctabs { grid-area: tabs; display: flex; align-items: flex-end; gap: 2px; padding: 4px 10px 0; min-width: 0; overflow-x: auto;
+  background: var(--bg); border-bottom: 1px solid var(--rule); scrollbar-width: thin; }
+.dt { display: flex; align-items: center; gap: 6px; max-width: 220px; min-width: 0; padding: 4px 4px 5px 11px; cursor: pointer; user-select: none;
+  border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--ink-2); font: 12.5px var(--mono); position: relative; top: 1px; }
+.dt:hover { background: color-mix(in srgb, var(--panel) 70%, transparent); color: var(--ink); }
+.dt.cur { background: var(--panel); border-color: var(--rule); color: var(--ink); font-weight: 500; }
+.dt-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt-dot { color: var(--accent); font-size: 10px; line-height: 1; }
+.dt-x { border: 0; background: none; padding: 0 4px; font-size: 15px; line-height: 1; color: var(--ink-2); border-radius: 3px; opacity: .55; }
+.dt:hover .dt-x, .dt.cur .dt-x, .dt-x:focus-visible { opacity: 1; }
+.dt-x:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.dt-add { border: 0; background: none; font-size: 16px; line-height: 1; padding: 3px 9px 5px; color: var(--ink-2); align-self: center; }
+.dt-add:hover { color: var(--ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+/* the page's own file browser (Open, New, Save a copy as) */
+#files-panel { z-index: 75; }
+.fb-card { width: min(860px, 100%); height: min(620px, calc(100vh - 48px)); display: flex; flex-direction: column; gap: 8px; background: var(--raise);
+  border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 14px 44px rgb(0 0 0 / .25); padding: 14px 18px 14px; }
+.fb-card .pp-head { margin-bottom: 0; }
+.fb-bar { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.fb-up { font-size: 15px; padding: 3px 10px; }
+.fb-crumbs { display: flex; align-items: center; gap: 1px; min-width: 0; overflow-x: auto; flex: 0 1 auto; scrollbar-width: none; }
+.fb-crumbs button { border: 0; background: none; padding: 3px 5px; font: 12.5px var(--mono); color: var(--ink-2); }
+.fb-crumbs button:hover { color: var(--ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fb-crumbs button[aria-current] { color: var(--ink); font-weight: 600; }
+.fb-crumbs span { color: var(--rule); }
+.fb-path { flex: 1 1 200px; font-size: 12px !important; padding: 4px 8px !important; color: var(--ink-2) !important; }
+.fb-path:focus { color: var(--ink) !important; }
+.fb-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 12px; flex: 1; min-height: 0; }
+.fb-places { display: flex; flex-direction: column; gap: 1px; overflow: auto; border-right: 1px solid var(--rule); padding-right: 8px; }
+.fb-places h2 { margin: 6px 0 4px 6px; }
+.fb-places button { border: 0; background: none; text-align: left; padding: 5px 7px; font-size: 12.5px; border-radius: 5px; overflow: hidden; text-overflow: ellipsis; }
+.fb-places button small { display: block; font-size: 11px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+.fb-places button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fb-places button[aria-current] { background: color-mix(in srgb, var(--sel) 14%, transparent); }
+.fb-list { list-style: none; margin: 0; padding: 2px; overflow: auto; border: 1px solid var(--rule); border-radius: 6px; outline: none; }
+.fb-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fb-row { display: flex; width: 100%; gap: 8px; align-items: center; border: 0; background: none; padding: 5px 8px; border-radius: 4px; text-align: left; cursor: pointer; }
+.fb-row:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fb-row.sel { background: color-mix(in srgb, var(--sel) 20%, transparent); }
+.fb-row.cur { box-shadow: inset 0 0 0 1px var(--sel); }
+.fb-row svg { flex: none; color: var(--ink-2); }
+.fb-row .nm { font: 13px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-row:not(.dir) .nm { font-weight: 600; }
+.fb-row .tag { font-size: 10.5px; color: var(--sel); border: 1px solid var(--sel); border-radius: 8px; padding: 0 5px; }
+.fb-row .meta { margin-left: auto; font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.fb-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.fb-foot .fb-gap { flex: 1; }
+.fb-name { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.fb-name input { font: 13px var(--mono); padding: 5px 8px; width: 260px; }
+.fb-name .ext { font: 13px var(--mono); margin-left: -6px; }
+.fb-picked { font: 12.5px var(--mono); color: var(--ink-2); max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-foot .dc-check, .fb-hidden { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.fb-foot > button { padding: 6px 14px; font-size: 13px; }
+
+/* a yes/no question (close a tab with unsaved changes, replace a file) */
+.confirm { position: fixed; inset: 0; z-index: 90; background: rgb(0 0 0 / .3); display: grid; place-items: center; padding: 16px; }
+.cf-card { width: min(440px, 100%); background: var(--raise); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 14px 44px rgb(0 0 0 / .3); padding: 16px 18px 14px; }
+.cf-card b { font: 600 16px var(--display); }
+.cf-card p { margin: 8px 0 14px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.cf-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.cf-btns button { padding: 6px 14px; font-size: 13px; }
+button.danger-fill { background: var(--err); border-color: var(--err); color: #fff; }

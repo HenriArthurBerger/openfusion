@@ -1,6 +1,6 @@
 // Export panel: pick bodies (in the list or by clicking them in the view), a format,
 // one file or one per body, and mesh quality. Nothing is exported until Export.
-import { $, esc, get, post, toast } from "./api.js";
+import { $, docHeaders, esc, get, post, toast } from "./api.js";
 
 const PREFS_KEY = "openfusion.export";
 const FORMATS = {
@@ -36,7 +36,7 @@ export function exportUrl(fmt, ids, each, quality) {
 
 // Fetch the file and hand it to the browser as a download (errors come back as JSON).
 export async function download(fmt, ids, each, quality) {
-  const r = await fetch(exportUrl(fmt, ids, each, quality), { cache: "no-store" });
+  const r = await fetch(exportUrl(fmt, ids, each, quality), { cache: "no-store", headers: docHeaders() });
   if (!r.ok) { let msg = r.statusText; try { msg = (await r.json()).error; } catch (e) { /* not JSON */ } throw new Error(msg); }
   const blob = await r.blob();
   const name = r.headers.get("X-Export-Name") || exportName("part", fmt, ids, each);

@@ -124,3 +124,13 @@ test("dialog shortcut words", async () => {
   assert.match(keyWords("Shift+F"), /^(Control|Alt)\+Shift\+F$/);
   assert.equal(keyWords(""), "");
 });
+
+test("file browser: the name box becomes a .ofs file name, and stays in its folder", async () => {
+  const { partFileName, fmtSize } = await import("../src/filebrowser.js");
+  assert.deepEqual(partFileName("bracket"), { file: "bracket.ofs" });
+  assert.deepEqual(partFileName(" bracket v2.OFS "), { file: "bracket v2.OFS" });
+  for (const bad of ["", "  ", "../up", "a/b", "a\\b", "c:d", ".hidden"]) assert.ok(partFileName(bad).error, bad);
+  assert.equal(fmtSize(512), "512 B");
+  assert.equal(fmtSize(2048), "2.0 KB");
+  assert.equal(fmtSize(3 * 1048576), "3.0 MB");
+});

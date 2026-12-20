@@ -20,12 +20,18 @@ async function call(path, init) {
   return d;
 }
 
+// The tab this page is showing: every request names it, so an answer that comes back after a
+// tab switch still belongs to the part it was asked about (the server serves that tab).
+let DOC = "";
+export function setDoc(id) { DOC = id || ""; }
+export function docHeaders() { return DOC ? { "X-OpenFusion-Doc": DOC } : {}; }
+
 export async function get(path) {
-  return call(path, { cache: "no-store" });
+  return call(path, { cache: "no-store", headers: docHeaders() });
 }
 
 export async function post(path, body) {
-  return call(path, { method: "POST", headers: { "Content-Type": "application/json", "X-OpenFusion-Token": TOKEN }, body: JSON.stringify(body || {}) });
+  return call(path, { method: "POST", headers: { "Content-Type": "application/json", "X-OpenFusion-Token": TOKEN, ...docHeaders() }, body: JSON.stringify(body || {}) });
 }
 
 export const $ = (id) => document.getElementById(id);

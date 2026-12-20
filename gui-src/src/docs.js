@@ -1,7 +1,7 @@
-// The Documents panel (click the file name, or ⌘⇧O): the open part (rename it, save a copy,
-// show it in Finder), new parts, and the parts to open: the ones next to it, the OpenFusion
-// parts folder, recent files and the examples. Parts save themselves on every change, so
-// "saving" here means saving a copy under another name.
+// The Documents panel (File › Documents, or ⌘⇧O): the part in this tab (rename it, save a
+// copy, show it in Finder), new parts, and the parts to open (each in its own tab): the ones
+// next to it, the OpenFusion parts folder, recent files and the examples. Parts save
+// themselves on every change, so "saving" here means saving a copy under another name.
 import { $, esc, post, toast } from "./api.js";
 import { IS_MAC } from "./tools.js";
 
@@ -38,14 +38,15 @@ export class DocumentsPanel {
     const f = this.filter.trim().toLowerCase();
     const rows = list.rows.filter((r) => !f || r.name.toLowerCase().includes(f) || (r.folder || "").toLowerCase().includes(f));
     const isCur = (r) => cur && r.path === cur.path;
+    const inTab = (r) => !isCur(r) && (d.open || []).includes(r.path);
     const rowHtml = (r) => `<li><button type="button" class="dc-row${isCur(r) ? " cur" : ""}" ${r.example ? `data-example="${esc(r.example)}"` : `data-open="${esc(r.path)}"`} title="${esc(r.path || r.folder)}">
-        <span class="nm">${esc(r.name)}</span>${isCur(r) ? `<span class="tag">open</span>` : ""}
+        <span class="nm">${esc(r.name)}</span>${isCur(r) ? `<span class="tag">this tab</span>` : inTab(r) ? `<span class="tag">open</span>` : ""}
         <span class="meta">${esc(list.id.startsWith("f") ? r.modified : r.example ? r.folder : `${r.folder} · ${r.modified}`)}</span></button></li>`;
     this.el.innerHTML = `<div class="dc-card" role="dialog" aria-label="Documents">
       <div class="pp-head"><b>Documents</b><span>Parts save themselves on every change. Save a copy to keep a version or branch off.</span>
         <button type="button" class="pp-x" aria-label="Close">×</button></div>
       ${cur ? `<section class="dc-cur">
-        <div class="dc-curname"><label>Open part <input id="dc-name" value="${esc(cur.name)}" spellcheck="false" autocomplete="off" aria-label="Part name"></label><span class="ext">.ofs</span>
+        <div class="dc-curname"><label>This part <input id="dc-name" value="${esc(cur.name)}" spellcheck="false" autocomplete="off" aria-label="Part name"></label><span class="ext">.ofs</span>
           <button type="button" id="dc-rename" disabled>Rename</button></div>
         <div class="dc-meta">${esc(cur.folder)} · saved ${esc(cur.modified)}${app ? ` · <button type="button" class="link" id="dc-reveal">Show in Finder</button>` : ""}</div>
         <div class="dc-line"><label>Save a copy as <input id="dc-copy" value="${esc(cur.name)} copy" spellcheck="false" autocomplete="off"></label>
@@ -53,7 +54,7 @@ export class DocumentsPanel {
         <label class="dc-check"><input type="checkbox" id="dc-switch" checked> then carry on in the copy (otherwise stay in this one)</label>
       </section>` : ""}
       <section class="dc-line dc-new"><label>New part <input id="dc-new" placeholder="name" spellcheck="false" autocomplete="off"></label>
-        <button type="button" id="dc-create">Create</button>${app ? `<button type="button" id="dc-open">Open… <kbd>${mod}O</kbd></button>` : ""}
+        <button type="button" id="dc-create">Create</button><button type="button" id="dc-open">Open… <kbd>${mod}O</kbd></button>
         <span class="dc-hint">in ${esc(cur ? cur.folder : d.parts_dir)}</span></section>
       <div class="dc-err" role="status">${esc(this.error)}</div>
       <div class="dc-tabs" role="tablist">${lists.map((l) => `<button type="button" role="tab" data-tab="${l.id}" aria-selected="${l.id === list.id}">${esc(l.label)} <span>${l.rows.length}</span></button>`).join("")}
@@ -98,7 +99,7 @@ export class DocumentsPanel {
     q("#dc-create").onclick = () => (nw.value.trim() ? create() : (this.error = "Give the new part a name", this.render(), q("#dc-new").focus()));
     nw.addEventListener("keydown", (e) => { if (e.key === "Enter" && nw.value.trim()) create(); });
     const op = q("#dc-open");
-    if (op) op.onclick = () => this.run("open", {}, true);
+    if (op) op.onclick = () => { this.app.closeDocs(); this.app.openPart(); };
   }
 
   // a file action; done: close the panel (another part opened), else reload the lists
