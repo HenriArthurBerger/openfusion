@@ -85,9 +85,10 @@ _SET = {"type": "object", "additionalProperties": {"type": "number"},
 TOOLS = [
     {"name": "openfusion_guide",
      "description": "How to model in OpenFusion: the workflow, script basics, anchors, names, components and "
-                    "robust booleans. Call it once before writing a script. topic= gives a reference page "
-                    "(naming, operations, api: every call with its parameters, big-models...) or an example "
-                    "script (frigate, battleship...).",
+                    "robust booleans. Call it once before writing a script. topic= gives a reference page: "
+                    "philosophy, language, primitives, operations, recipes, lofts-and-profiles, placement, "
+                    "modular-builds, naming, verification, robust-geometry, engineering, model-making, "
+                    "subjects, reference-replicas, api (every call with its parameters).",
      "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}},
     {"name": "openfusion_build",
      "description": "Build an .ofs script and report every error (X) and warning (!) with the summary. Pass "

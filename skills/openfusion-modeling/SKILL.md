@@ -1,268 +1,173 @@
 ---
 name: openfusion-modeling
-description: Build, extend or repair OpenFusion parametric CAD models (.ofs Python scripts) by writing the script, from single 3D-printable parts to large component-based models (ships, vehicles, buildings, enclosures), checking each stage with openfusion build, inspect and render.
-compatibility: Needs the openfusion command (pip install the OpenFusion repository) and a shell, or the openfusion MCP server (openfusion mcp). Seeing images helps but is optional.
+description: Build, extend or repair OpenFusion parametric CAD models (.ofs Python scripts), from functional 3D-printed parts (brackets, enclosures, mechanisms) to large detailed scale models (sci-fi ships, vehicles, buildings, props), including replicas from reference images. Covers the scripting philosophy, every primitive and operation, lofting cross-sections, modular assembly of big models, design for printing, model-making craft, and the build, inspect, render and check loop.
+compatibility: Needs the openfusion command (pip install the OpenFusion repository) and a shell, or the openfusion MCP server (openfusion mcp). Seeing images helps, especially for replicas, but is optional.
 ---
 
 # Modeling in OpenFusion by script
 
-OpenFusion is parametric CAD. A model is a Python script (`.ofs`) that the engine runs as a
-timeline of steps. The OpenFusion app writes the same scripts, so a part built here opens there.
+OpenFusion is parametric CAD where a model is a Python script (`.ofs`). The engine runs the
+script as a timeline of steps and builds exact solids (the same kind of geometry professional
+CAD uses), so fillets, shells, threads and STEP export all work. The OpenFusion app edits the
+same files, so a model built here opens there.
 
-You never see the model while you write. So this skill is a loop: **write a stage, build it,
-inspect the names it produced, check it, then write the next stage.** Never guess a face, edge
-or point name: read it from `openfusion inspect`.
+You never see the model while you write it. Everything in these pages serves one loop:
+**plan, write a small stage, build it, inspect what it produced, check it against the spec or
+the references, then write the next stage.**
 
-Further pages (read them when the task needs them):
-- `references/operations.md`: every primitive and operation, their faces and anchors, sketches,
-  the shape library, checks and queries.
-- `references/api.md`: every call with all its parameters, defaults and docs (generated from
-  the engine, so always current). Look a call up here before guessing an argument.
-- `references/naming.md`: the exact naming rules for faces, split pieces, edges and points.
-- `references/big-models.md`: components, mirroring sides, assembly order, gothic and greeble
-  detail, checking a 500-step model. **Read it before any model with more than one part.**
-- `examples/`: `project_box.ofs` (a printed enclosure), `frigate.ofs`, `battleship.ofs`.
+## The golden rules
 
-(With the MCP server instead of a shell, the same pages come from `openfusion_guide(topic=...)`.)
+1. **Describe relationships, not coordinates.** Put things on anchors of the things they relate
+   to (`plate.anchor("+Z").offset(x=10)`), not at world positions you computed. Use world
+   coordinates only for the first body and true world facts.
+2. **Every size in the parameter table, every other number derived from it.** A number written
+   twice is a future bug. The model must build at the extremes of its parameters.
+3. **Never guess a name.** Read face and edge names from `openfusion inspect`, or pick geometry
+   by rule with a query (`case.faces(facing="+Z").max("Z")`, `case.edges(along="Z")`).
+4. **Prefer design anchors** (`plate.anchor("+Z")`) to face anchors (`plate.face("+Z").anchor()`)
+   for positions: face centres move when the face is cut.
+5. **Build in small stages and build after every one.** Fix the first error first.
+6. **Write checks for what the part must be**: `expect(part, solids=1, size=...)`,
+   `clearance(lid, case, min=0.2)`, `min_wall(part, 1.2)`. "It ran" is not "it is right".
+7. **Big models are modules.** A module is a function that builds one part at the origin and
+   names its interfaces with `set_anchor`; the model is one file that places modules anchor to
+   anchor and joins them. Develop each module on its own first.
+8. **Big to small.** Masses and proportions first, verified against the spec or the references;
+   then secondary forms; then detail; then fillets, chamfers and lettering; then print
+   orientation.
+9. **Tell the kernel the truth.** Cutters overshoot the faces they cut by 0.5 mm or more; parts
+   that should fuse overlap by 0.1 to 0.5 mm. Coincident faces break booleans.
+10. **Choose the operation that says what you mean**: revolve for turned parts, loft for forms
+    whose cross-section changes, sweep for paths, extrude for outlines, shell for housings,
+    patterns for identical repeats, mirror for symmetry.
+
+## Which page to read
+
+The references are written to be read when the task needs them. Read `philosophy.md` once
+before your first model.
+
+| You are about to | Read |
+|---|---|
+| Model anything for the first time in a session | `references/philosophy.md`, `references/language.md` |
+| Choose how to build a form; look up a primitive or a library shape | `references/primitives.md` |
+| Use an operation well (booleans, fillets, holes, shell, split, checks, queries) | `references/operations.md` |
+| Find a technique for a common form (bolt circles, ribs, domes, knurls, wheels, arches, vents, airfoils, struts) | `references/recipes.md` |
+| Draw cross-sections; extrude, revolve, **loft** or sweep; build a hull through stations | `references/lofts-and-profiles.md` |
+| Position, place, move, pattern or mirror anything | `references/placement.md` |
+| Build anything with more than one part, or more than ~100 lines | `references/modular-builds.md` |
+| Refer to faces, edges and points | `references/naming.md` |
+| Verify a stage, debug a failure, or prepare to hand over | `references/verification.md` |
+| Understand why a boolean, fillet, shell or loft failed, and design so it doesn't | `references/robust-geometry.md` |
+| Make a functional printed part (fits, holes, fasteners, walls, overhangs) | `references/engineering.md` |
+| Make a scale model, sci-fi vehicle, prop or miniature | `references/model-making.md` |
+| Build a particular kind of thing (ships, aircraft, vehicles, mechs, buildings, props, enclosures, mechanisms, miniatures) | `references/subjects.md` |
+| Replicate something from reference images | `references/reference-replicas.md`, then `model-making.md` and `modular-builds.md` |
+| Look up every parameter of a call | `references/api.md` (generated from the engine; always current) |
+
+With the MCP server instead of a shell, the same pages come from `openfusion_guide(topic=...)`:
+`philosophy`, `language`, `primitives`, `operations`, `recipes`, `lofts-and-profiles`,
+`placement`, `modular-builds`, `naming`, `verification`, `robust-geometry`, `engineering`,
+`model-making`, `subjects`, `reference-replicas`, `api`.
 
 ## The tools
 
 ```bash
-openfusion build   part.ofs --quiet                # errors (X), warnings (!), summary
-openfusion inspect part.ofs --body plate --no-edges # names, sizes, soundness of one body
-openfusion inspect part.ofs --no-faces --no-edges   # every solid body: size, volume, pieces
-openfusion inspect part.ofs --no-faces --no-edges --at 'plate.face("+Z").corner("+X+Y")'
-openfusion render  part.ofs -o check.png [--view iso --view top] [--face plate:+Z] [--edge plate:+X+Z]
-openfusion build   part.ofs --set wall=1.6 --quiet  # another parameter value
-openfusion build   part.ofs -o part.3mf -o part.step  # export when everything is ok
+openfusion build   part.ofs --quiet                    # errors (X), warnings (!), summary
+openfusion build   part.ofs                            # full timeline with ms per step
+openfusion build   part.ofs --set length=140 --quiet   # try another parameter value
+openfusion inspect part.ofs --body case --no-edges     # one body: size, soundness, faces, anchors
+openfusion inspect part.ofs --no-faces --no-edges      # every solid body, with loose pieces
+openfusion inspect part.ofs --no-faces --no-edges --at 'case.anchor("+Z").offset(x=10)'
+openfusion render  part.ofs -o v.png --view front --view top --view iso [--face case:+Z] [--at 'REF']
+openfusion build   part.ofs -o part.3mf -o part.step   # export when everything passes
 ```
 
 | MCP tool | Same as |
 |---|---|
-| `openfusion_build(path, script=, set=, export=)` | `build --quiet` (`script=` saves the file first) |
+| `openfusion_build(path, script=, set=, export=, full=)` | `build` (`script=` writes the file first) |
 | `openfusion_inspect(path, bodies=, at=, points=, faces=, edges=)` | `inspect` |
-| `openfusion_render(path, views=, faces=, edges=, at=)` | `render` (returns the image) |
-| `openfusion_guide(topic=)` | this file and the pages above |
+| `openfusion_render(path, views=, bodies=, faces=, edges=, at=, size=)` | `render` (returns the image) |
+| `openfusion_guide(topic=)` | these pages |
 
-- `build` exits 1 if a step failed. Read every `X` and `!` line; fix the first failure first
-  (later steps that depend on it are skipped).
-- `inspect` gives each body's box, volume, whether it is **one sound solid**, its design anchors,
-  every face (name, kind, area, centre, normal) and edge. `--points` adds named face points.
-  `--body` narrows it (and shows removed bodies too). Keep output short: always narrow with
-  `--body` and `--no-edges` on big models.
-- `inspect --at REF` prints where a reference lands (origin, x, y, z) or exactly why it doesn't.
-  It also takes a script variable (`--at flank`).
-- `render` writes a PNG with an axis triad (X red, Y green, Z blue). Views: iso, front, top,
-  right (default), iso_back, iso_below, back, left, bottom. `--face`/`--edge` paint a named face
-  or edge orange to confirm a name; `--at REF` draws a red dot.
+If `openfusion` is not on the PATH, run `python -m openfusion.cli ...` from the repository.
+Renders are orthographic: `front` looks along +Y (the XZ elevation), `top` down, `right` along
+-X. Models with a length should run along world X with the front at +X, so `front` is a side
+view and `top` a plan, like most references.
 
-If `openfusion` isn't on the PATH, run `python -m openfusion.cli ...` from the repository.
+## The loop
 
-## The workflow
+1. **Understand the job.** Engineering: write the requirements down (sizes, fits, fasteners,
+   material, print face) and ask about anything expensive to guess. Model making: study the
+   references and describe the masses, shape language, symmetry and repeated features with
+   counts.
+2. **Plan.** A parameter table. For anything with several parts, a parts tree with each part's
+   mount point and direction (`modular-builds.md`).
+3. **Write one stage**, five to twenty lines, under a comment header.
+4. **Build** with `--quiet`. Zero errors; understand every warning.
+5. **Inspect** what changed: names, sizes, one solid, where anchors land.
+6. **Check**: a render from the views that matter, numbers, or check steps.
+7. Repeat from 3. Every few stages, render the whole model and compare with the spec or the
+   references.
+8. **Finish**: fillets and chamfers, lettering, checks for every requirement, parameters flexed,
+   `place_on_bed` for printed parts, export.
 
-1. **Write the spec down**: overall size, walls, clearances (0.2 to 0.4 mm between printed parts
-   that fit), screw sizes, print face. Ask about anything a wrong guess makes expensive.
-2. **Parameter table:** every dimension a person might change goes in `params({...})` with a
-   `# comment`. Derive the rest (`P.inner_l + 2 * P.wall`); never write a number twice.
-3. **Plan stages** as a short list: base body, cavities, bosses and ribs, holes, cut-outs, then
-   fillets and chamfers, then print orientation. For a big model: one component per part.
-4. **One stage at a time:** write it, `build --quiet` (fix every error and warning),
-   `inspect --body <what changed>` (learn the new names), check it (render, or the numbers).
-5. **Check the whole model** (see "Before you hand it over").
-6. **Flex the parameters:** build at the smallest and largest sensible values (`--set`). A model
-   that builds at one size only has a fragile placement or name: fix it with design anchors and
-   sizes, positions and counts **derived from the parameters** (`n = max(2, int(P.w / 4))`).
-
-Put a comment header above each stage (`# --- lid ---`). Keep stages small: a stage that fails is
-cheap to fix when it is ten lines, and the build report stays short.
-
-## The script
+## A script, in miniature
 
 ```python
+"""A tray with a finger notch."""
 from openfusion import *
 
 params({
-    "inner_l": 60 * mm,   # cavity length
-    "wall":    2 * mm,    # side walls
+    "length": 120 * mm,   # outside length
+    "width":   80 * mm,
+    "depth":   25 * mm,
+    "wall":   1.6 * mm,   # four perimeters of a 0.4 mm nozzle
 })
 
-case = box(length=P.inner_l + 2 * P.wall, width=44, height=27, origin="center_xy")
-cavity = box(length=P.inner_l, width=40, height=25, origin="center_xy")
-place(cavity.anchor("+Z"), onto=case.anchor("+Z"), mode="flush")   # open at the top
-hollow = cut(case, tools=[cavity])                                  # case keeps its name
+tray = box(length=P.length, width=P.width, height=P.depth, origin="center_xy")
+fillet(tray, edges=tray.edges(along="Z"), r=6)          # the form's corners: before the shell
+shell(tray, P.wall, faces=[tray.face("+Z")])            # so the walls stay even all round
+notch = cylinder(r=12, h=P.wall + 2, at=tray.anchor("+Y").offset(y=P.depth / 2, z=-P.wall - 1))
+cut(tray, [notch])
+chamfer(tray, edges=tray.faces(facing="-Z").min("Z").edges("outer"), d=0.5)   # finishing: last
+
+expect(tray, solids=1, size=(P.length, P.width, P.depth))
+min_wall(tray, 1.4)
 ```
 
-- Millimetres; `mm`, `cm`, `inch`, `deg` are multipliers.
-- **Every statement is a step.** The assigned variable names the step and the body it creates.
-  Unassigned calls get automatic names (`cylinder1`): assign what you refer to. Unique names.
-- `cut`, `join`, `fillet`, `move`... change their target **in place**: keep using `case`, not
-  `hollow`. A step that **makes** a body means that body: `blade = extrude(profile(...), 2)`.
-- Plain Python (loops, functions, f-strings, `math`) works; every geometric step must run every
-  time with the same names.
-- Tools consumed by `join`/`cut`/`intersect` are removed (`keep_tools=True` keeps them). Their
-  **design anchors stay usable** (`cavity.anchor("-Z")` above still works).
+The shape of the file is the lesson: a docstring, a commented parameter table, stages in build
+order with every position derived from anchors and parameters, finishing last, checks at the
+end.
 
-Main calls (all of them, with faces and anchors, in `references/operations.md`):
-`box(length, width, height, origin="corner"|"center"|"center_xy")`, `cylinder(r, h)`,
-`cone(r1, r2, h)`, `sphere(r)`, `torus(R, r)`, `polygon(n, h, r=)`,
-`profile(points=[...] | rect=(l, w) | r=, at=)`, `extrude(profile_or_face, distance)`,
-`loft(sections=[...], ruled=True)`, `revolve`, `sweep`, `sketch(...)`, `text(...)`,
-`join/cut/intersect(target, tools=[...])`, `fillet(body, edges=[...], r=)`,
-`chamfer(body, edges=[...], d=)`, `hole(at, d= | size="M3", depth=)`, `shell(body, t, faces=)`,
-`pattern_rect(body, x=(n, pitch), frame="world" | along=anchor)`, `pattern_circ(body, n, axis=)`,
-`mirror(body, plane="XZ")`, `move(...)`, `rotate(body, angle, about=)`, `scale(body, f)`,
-`place(src, onto=)`, `component(fn, ..., at=, spin=, name=)`, `place_on_bed(body)`.
+## The API at a glance
 
-Ready-made shapes, sized by one main dimension (the rest has sensible defaults you can
-override): `shapes.star(d=)`, `shapes.slot(length=)`, `shapes.rounded_rect(length=)`,
-`shapes.keyhole(d=)`, `shapes.cross(size=)`, `shapes.angle(leg=)`, `shapes.channel(width=)`,
-`shapes.i_beam(height=)`, `shapes.tube(d=)`, `shapes.capsule(d=)`, `shapes.dome(d=)`,
-`shapes.bottle(h=)`, `shapes.pyramid(base=)`, `shapes.wedge(length=)`. Each sits centred on
-`at=`, grows up its Z (`h=-3` grows into a face, to cut) and names its faces and anchors (in
-its entry in `references/api.md`). Prefer one of these to building the same thing by hand.
-
-Faces and edges can be **picked by rule** instead of by name, which needs no `inspect` first
-and keeps working when the model changes: `case.faces(facing="+Z").max("Z")` (the highest
-upward faces), `case.edges(along="Z")` (every vertical edge), `case.edges(convex=False)`
-(inside corners), `plate.faces(type="cylinder").largest()`, combined with `|` and `-`.
-A query goes wherever a face or edge reference does; add `.one()` where you mean exactly one.
-
-## Placing things: anchors
-
-An anchor is a frame (origin, X, Y, Z); Z points out of the face or along the build direction.
-Every creation step takes `at=` (an anchor) and `spin=` (degrees about its Z).
-
-| Reference | Meaning |
-|---|---|
-| `body.anchor("+Z")`, `"center"`, `"+X+Z"` (edge), `"+-+"` (vertex) | **design anchor**, from the step's parameters: never moves when you add cuts or fillets earlier |
-| `body.face("+Z").anchor()` | the centre of the real face now |
-| `body.face("+Z").corner("+X+Y")`, `.mid(..)`, `.arc(..)`, `.hole(..)` | a named point on a flat face |
-| `world.anchor("XY"/"XZ"/"YZ")`, `world.point(x, y, z)` | the world |
-
-Modifiers apply **in the order written**, each in the frame the previous one left:
-`.offset(x, y, z)`, `.spin(angle)`, `.flipped()` (Z turned round, X kept), `.level()` (on a
-slanted face: Z stays out of the face, X turns toward world +X; `.level("Y")` for another axis).
-
-**Offsets are in the anchor's own frame**, and on a face anchor Z points **out of the face**:
-
-| Anchor | x | y | z |
-|---|---|---|---|
-| `"+Z"` | +X | +Y | +Z (up) |
-| `"-Z"` | +X | **-Y** | **-Z (down)** |
-| `"+X"` | +Y | +Z | +X |
-| `"-X"` | -Y | +Z | -X |
-| `"+Y"` | -X | +Z | +Y |
-| `"-Y"` | +X | +Z | -Y |
-
-- `case.anchor("-Z").offset(z=2)` goes 2 mm **down**. To go up from a floor, flip first:
-  `cavity.anchor("-Z").flipped().offset(z=0.1)`.
-- Sink a mounted part into its base: `.offset(z=-0.3)` on a face anchor.
-- Put `.level()` on every face anchor of a loft, chamfer or other slanted face you mount on.
-- **Not sure? `inspect --at 'REF'`** before using it.
-- Prefer design anchors; use face anchors and points only where no design anchor fits.
-- `move(body, dx=, dy=, dz=, rx=, ry=, rz=, pivot=, frame=, copy=False)`;
-  `place(src_anchor, onto=anchor, mode="mate"|"flush")`.
-
-## Names in one minute
-
-Names come from what made the geometry, so they survive size changes and earlier edits.
-Full rules: `references/naming.md`.
-
-- Box faces by normal (`+Z`); cylinder `+Z`, `-Z`, `side`. After a boolean, faces keep their
-  names; faces from a tool get its prefix: `case.face("cavity.-Z")`, `hull.face("main/collar.side")`.
-- Fillet and chamfer faces: `fillet1(+X+Z)`. Extrude faces: `blade.end`, `blade.side(e2)`.
-  Loft sides: `side(e3)#1` (profile edge 3, span 1). Profiles name edges `e0, e1...` (points),
-  `-Y, +X, +Y, -X` (rect), `rim` (circle).
-- **Split pieces are named by what split them:** `+Z[a.-X]` is the piece of +Z beside tool a's
-  -X wall. `+Z` alone means all pieces; one bracket entry is enough to pick a piece.
-- Edges join two faces: `+X+Z` for box faces, otherwise `faceA|faceB` (`+Z|post.side`).
-- Points: `corner("+X+Y")`, `mid("+Y")`, `arc("fillet1(+X+Y)")`, `hole("pin.side")`.
-- **Never write** numbered points (`corner(0)`), `new#k` faces or names `inspect` didn't list.
-  A name that stops existing fails loudly and lists the names there are now.
-
-## Big models: components (read references/big-models.md)
-
-```python
-def engine(r=5, length=14):           # built at the origin, Z away from where it mounts
-    collar = cylinder(r=1.15 * r, h=3)
-    bell = cone(r1=0.75 * r, r2=r, h=length, at=collar.anchor("+Z").offset(z=-0.2))
-    join(collar, tools=[bell])
-    return collar
-
-main = component(engine, r=6.5, at=hull.anchor("-X").offset(z=-0.5))   # sunk 0.5
-ship = join(hull, tools=[main.collar])                                  # joined outside
-```
-
-Steps inside are named `main/collar`, `main/bell`; parts are `main.collar`. A component may only
-change its own bodies. Build one side's detail onto one carrier body and `mirror()` it; cut into
-small bodies early and join everything to the hull in one step at the end.
-
-## Making booleans robust
-
-The kernel fails where surfaces **exactly coincide or just touch**. Design that out:
-
-- **Cutters overshoot** both sides by 0.5 mm or more. A pocket's cutter rises above the top.
-- **Joined parts overlap** 0.1 to 0.5 mm instead of touching (or they stay separate pieces).
-- Don't cut a hole the exact size of an existing one; differ by 0.01 mm or use `hole()`.
-- Small push or pull of a face (print clearance): `extrude(face=part.face("+Z"), distance=-0.2)`.
-- **Fillets and chamfers last**, batched; the radius must be smaller than the faces it touches.
-- After each stage, `inspect` should say `valid`, one piece. "BROKEN SOLID" or a warning on a
-  step: fix it before going on.
-
-## Say what the part must be: checks
-
-A model can build cleanly and still be wrong. Put the spec in the script as check steps; a
-check changes nothing and fails the build (an X in the report) when the model doesn't match,
-saying what it measured and where:
-
-```python
-expect(case, solids=1, size=(80, 50, 30), fits_in=(250, 210, 220))
-clearance(lid, case, min=0.2)          # a fit; max= too for a range
-no_interference([gear_a, gear_b, axle])
-min_wall(case, 1.2)                    # nothing thinner than 3 nozzle widths
-max_overhang(part, 45)                 # after place_on_bed: what would need support
-```
-
-Write them as soon as the spec gives a number, and keep them in the part: they catch the
-change that breaks it later. `warn=True` makes a check a warning instead.
-
-## Checking without seeing images
-
-If you can't look at images (or to be sure), check with numbers. They are more exact anyway:
-
-- **Size:** the body's box and size in `inspect` match the spec.
-- **One piece:** `inspect --body X --no-faces --no-edges` says solid, not "N separate pieces".
-  If there are pieces, their boxes show which part doesn't touch.
-- **Nothing left over:** `inspect --no-faces --no-edges` lists only the bodies you meant to keep.
-- **Placement:** `inspect --at 'REF'` for every anchor you mount on: origin inside the face you
-  expect, z pointing the way you expect.
-- **Holes and cuts happened:** the volume went down by about what you removed; the tool's faces
-  appear in the target's face list (`case` has `cavity.-Z`).
-- **Joins happened:** the part's faces appear in the target's list (`hull` has `main/collar.side`).
-- **Fits:** `clearance` and `no_interference` checks.
+- **Primitives**: `box`, `cylinder`, `cone`, `sphere`, `torus`, `polygon`, `coil`, `gear`.
+- **Shape library**: `shapes.star`, `shapes.slot`, `shapes.rounded_rect`, `shapes.keyhole`,
+  `shapes.cross`, `shapes.angle`, `shapes.channel`, `shapes.i_beam`, `shapes.tube`,
+  `shapes.capsule`, `shapes.dome`, `shapes.bottle`, `shapes.pyramid`, `shapes.wedge`.
+- **Sections**: `profile`, `sketch`, `text`; **from sections**: `extrude`, `revolve`, `loft`,
+  `sweep`.
+- **Booleans**: `join`, `cut`, `intersect` (`combine`).
+- **Features**: `fillet`, `chamfer`, `shell`, `draft`, `hole`, `thread`, `split`.
+- **Placement**: `place`, `move`, `rotate`, `scale`, `copy`, `mirror`, `pattern_rect`,
+  `pattern_circ`, `place_on_bed`; `component` for modules.
+- **Construction and bookkeeping**: `plane`, `axis`, `set_anchor`, `set_role`, `remove`,
+  `import_file`, `params` / `P`.
+- **References**: `body.anchor(name)`, `body.face(name)`, `body.edge(name)`, face points
+  (`.corner()`, `.mid()`, `.arc()`, `.hole()`), queries (`body.faces(...)`, `body.edges(...)`),
+  `world.point(x, y, z)`, `world.anchor("XY" | "XZ" | "YZ")`; modifiers `.offset()`, `.spin()`,
+  `.flipped()`, `.level()`.
+- **Checks**: `expect`, `clearance`, `no_interference`, `min_wall`, `max_overhang`.
 
 ## Before you hand it over
 
-- `build --quiet`: no errors, no unexplained warnings; checks for the spec's numbers pass.
-- Every body you keep is one sound solid of the right size; no leftover bodies.
-- Renders from iso, top and front (iso_below for undersides) look right, or the numeric checks
-  above pass.
-- Builds at the smallest and largest main parameter values.
-- No numbered points, no `new#k`, no names you didn't read from `inspect`.
-- Printed parts sit on their print face (`place_on_bed` last) and export: `build -o part.3mf`.
+- `build --quiet`: no errors, no unexplained warnings, every check passing.
+- Every body you keep is one sound solid of the right size; `inspect --no-faces --no-edges` lists
+  only the parts you meant to keep.
+- Renders from the views that matter look right; for replicas, they match the references.
+- It builds at the smallest and largest values of its main parameters.
+- No numbered points (`corner(0)`), no `new#k` names, no names you did not read from `inspect`.
+- Printed parts sit on their print face (`place_on_bed` last) and export.
 
-Tell the person what you built, the parameters they can change, and what you assumed.
-
-## When something fails
-
-| Message | What to do |
-|---|---|
-| `face "X" not found (...)` / `no corner named "X" any more (it has: ...)` | Pick from the list, or place from a design anchor |
-| `skipped: 'body' failed upstream` | Fix the first error above it |
-| `the tools do not touch the target` / `N separate solids` / a cut removes nothing | `inspect --at` the tool's anchor; usually an offset in a face anchor's frame went the wrong way |
-| `couldn't do this cut correctly` / `broken solid` | Coinciding faces: make the tool a little bigger, smaller or longer |
-| `fillet r=... failed` | Smaller radius, or round those edges together in one step |
-| `component ... changes a body it didn't make` | Join or cut against the model outside the component |
-| `has no part 'x' (it has: ...)` | Use a variable name from inside the component's function |
-| `there are N edges between those faces now` | A `~k` edge name changed count: re-read with `inspect` |
-| A Python error with a line number | Fix the script; nothing after it ran |
+Tell the person what you built, the parameters they can change, what you checked, what you
+assumed, and what you did not verify.

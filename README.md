@@ -288,10 +288,13 @@ openfusion render  part.ofs -o v.png --view iso_below --face lid:+Z --edge lid:+
 an axis triad, and the face, edge or point you name painted orange or red, so you can see that a
 name means what you think. `inspect --json` gives the same as data.
 
-**Writing parts with a language model.** `skills/openfusion-modeling/SKILL.md` is a skill for
-Claude (or any LLM agent with a shell) that builds parts by script in stages: a parameter table,
-one stage at a time checked with `build`, `inspect` and `render`, names read from `inspect` and
-never guessed, checks for the spec's numbers, and a final flex of the parameters.
+**Writing parts with a language model.** `skills/openfusion-modeling/` is a skill for Claude
+(or any LLM agent with a shell or the MCP server): about 50K tokens of guidance in focused pages,
+from the scripting philosophy and every primitive and operation, through lofting cross-sections,
+placement and modular assembly of big models, to design for printing, model-making craft,
+subject guides (ships, aircraft, vehicles, buildings...), replicating from reference images, and
+a cookbook of techniques. Every complete script in it builds and every call in every snippet is
+checked against the engine (`tests/test_skill.py`).
 `examples/project_box.ofs` was built that way. `skills/openfusion-modeling/references/api.md`
 lists every call with all its parameters; it is generated from the engine's operations table
 (`python tools/api_reference.py`), so it is never out of date.
@@ -343,7 +346,6 @@ the timeline only recomputes the end. More in `examples/`:
 | `enclosure.ofs` | A printable project box and lid; bosses placed from a consumed body's anchors |
 | `showcase.ofs` | Every primitive, mirror naming, a reference body |
 | `project_box.ofs` | A 36-step enclosure written by script (insert bosses, USB-C opening, notched lid lip, countersunk screws, vents, engraved label) |
-| `frigate.ofs` | A 135-step gothic sci-fi ship built from components |
 
 ## Naming rules
 
@@ -554,8 +556,6 @@ join(hull, tools=[main.collar, port.collar])
 - `at=` puts the component's origin on an anchor; `spin=` turns it about that anchor's Z. Everything
   it made moves together, consumed tools included (their design anchors stay usable).
 - A component may only create and change its own bodies; joining it to the rest happens after.
-- `examples/frigate.ofs`: a 135-step gothic frigate (hull loft, engines, a tower with lancet
-  windows and spires, wings, turrets, buttresses, panel lines), every part a component.
 
 A step that changes a body but also makes one of its own (an extrude of a profile, a split's
 front part) gives its variable the body it made: `blade = extrude(profile(...), 2)` is the solid.

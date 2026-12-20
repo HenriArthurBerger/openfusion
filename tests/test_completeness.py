@@ -65,27 +65,11 @@ def test_every_command_is_exercised():
         assert re.search(rf'"{c}"', TESTS), f"no test runs `openfusion {c}`"
 
 
-BIG_EXAMPLES = {"battleship.ofs"}           # (half a minute each: in the slow run)
-
-
 def test_examples_build_cleanly():
     from openfusion import Engine
     for p in sorted((ROOT / "examples").glob("*.ofs")):
-        if p.name in BIG_EXAMPLES:
-            continue
         r = Engine().run_file(str(p))
         assert r.ok, (p.name, r.report())
-
-
-@pytest.mark.slow
-def test_the_big_examples_build_into_one_sound_solid():
-    from openfusion import Engine, topo
-    for name in sorted(BIG_EXAMPLES):
-        r = Engine().run_file(str(ROOT / "examples" / name))
-        assert r.ok, (name, r.report())
-        solids = r.solids()
-        assert len(solids) == 1, [b.id for b in solids]           # (no part left out of the final join)
-        assert len(topo.solids(solids[0].shape)) == 1
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
