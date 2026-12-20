@@ -89,7 +89,7 @@ class Document:
 class Feature:
     def __init__(self, op: str, fn, args, kwargs, kind: str, line: int | None):
         self.op, self.fn, self.args, self.kwargs = op, fn, args, kwargs
-        self.kind = kind  # "create" | "modify" | "group"
+        self.kind = kind  # "create" | "modify" | "group" | "check"
         self.line = line
         self.name: str | None = None
         self.index = -1
@@ -98,6 +98,8 @@ class Feature:
         return f"{self.name}={self.op}({sig(list(self.args))};{sig(self.kwargs)})"
 
     def touches(self) -> list[str]:
+        if self.kind == "check":
+            return []                # a failed check leaves every body as it was
         if self.kind in ("create", "group"):
             return [self.name]
         target = self.args[0] if self.args else (self.kwargs.get("body") or self.kwargs.get("target")
@@ -147,6 +149,7 @@ class Ctx:
         self.groups = dict(groups)
         self.feature = feature
         self.warnings: list[str] = []
+        self.notes: list[str] = []      # what a step that passed wants said (a check's measurement)
         self.info: dict = {}        # facts for the app's preview (e.g. a pattern's directions)
 
     @property
@@ -156,6 +159,9 @@ class Ctx:
     def warn(self, msg: str):
         if msg not in self.warnings:
             self.warnings.append(msg)
+
+    def note(self, msg: str):
+        self.notes.append(msg)
 
     def body(self, h, allow_removed=False) -> Body:
         bid = h.body_id if isinstance(h, Handle) else str(h)
@@ -332,6 +338,7 @@ class Engine:
                 feat.fn(ctx, *feat.args, **feat.kwargs)
                 if ctx.warnings:
                     status = "warning"
+                message = "; ".join(ctx.notes)
             except DependencyError as e:
                 status, message = "skipped", str(e)
             except (RefError, NameError_, ValueError, TypeError, RuntimeError) as e:

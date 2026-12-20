@@ -10,12 +10,13 @@
 from __future__ import annotations
 
 from .document import Document, Engine, current_doc, load_script, load_source
-from .ops import (box, chamfer, combine, cone, coil, copy, cut, extrude, fillet, intersect, join, mirror,
-                  move, pattern_circ, pattern_rect, place, place_on_bed, polygon, remove, rotate, scale,
-                  set_anchor, set_role, sphere, split, torus, cylinder,
-                  profile, revolve, loft, sweep, shell, draft, sketch, hole, thread, text, plane, axis, import_file, gear)
+from . import registry as _registry
 from .refs import edge_between, world
 from .component import component
+from .shapelib import shapes
+
+# every operation a script calls by name (box, fillet, expect...), from the operations table
+globals().update({_n: _registry.get(_n).fn for _n in _registry.top_level()})
 
 __version__ = "0.15.1"
 
@@ -68,13 +69,5 @@ class _Params:
 
 P = _Params()
 
-__all__ = [
-    "params", "P", "mm", "cm", "m", "inch", "deg", "rad", "world", "edge_between",
-    "box", "cylinder", "cone", "sphere", "torus", "coil", "polygon",
-    "place", "place_on_bed", "move", "rotate", "copy",
-    "pattern_rect", "pattern_circ", "mirror", "scale",
-    "combine", "join", "cut", "intersect", "fillet", "chamfer", "extrude", "split",
-    "set_anchor", "set_role", "remove",
-    "profile", "revolve", "loft", "sweep", "shell", "draft", "sketch", "hole", "thread", "text", "plane", "axis", "import_file", "gear",
-    "component",
-]
+__all__ = ["params", "P", "mm", "cm", "m", "inch", "deg", "rad", "world", "edge_between",
+           *_registry.top_level(), "shapes", "component"]

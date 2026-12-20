@@ -32,6 +32,8 @@ def _record(kind: str):
         def api(*args, **kwargs):
             doc = current_doc()
             feat = doc.add(Feature(name, impl, args, kwargs, kind, caller_line()))
+            if kind == "check":
+                return None                 # a check reads the model and changes nothing
             if kind == "create":
                 return Handle(feat)
             if kind == "group":
@@ -49,6 +51,7 @@ def _record(kind: str):
 
         api.__doc__ = impl.__doc__
         api.__name__ = name
+        api.kind = kind
         return api
 
     return deco
@@ -297,6 +300,7 @@ def move(body, dx=0.0, dy=0.0, dz=0.0, rx=0.0, ry=0.0, rz=0.0, frame="local", al
 
 
 move.__doc__ = _move_impl.__doc__
+move.kind = "modify"          # (a copy=True move makes bodies: the app asks its arguments)
 
 
 @_record("modify")

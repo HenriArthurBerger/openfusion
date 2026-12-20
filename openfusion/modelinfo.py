@@ -97,6 +97,12 @@ def inspect_model(result, bodies=None, points=False, faces=True, edges=True) -> 
         d = {"id": b.id, "expr": expr, "kind": b.kind, "role": b.role,
              "bbox": {"min": _r(lo), "max": _r(hi), "size": _r(np.asarray(hi) - np.asarray(lo))},
              "anchors": b.anchor_names()}
+        from .shapelib import _SHAPES
+        if b.kind in _SHAPES:            # a library shape: the sizes it was built with, defaults included
+            import inspect as _inspect
+            have = dict(b.params)
+            order = [k for k in _inspect.signature(_SHAPES[b.kind]).parameters if k in have]
+            d["sizes"] = {k: have[k] for k in order}
         if b.kind not in FLAT_KINDS:
             try:
                 d["volume"] = _r(topo.volume(b.shape), 2)
@@ -151,6 +157,8 @@ def format_text(info: dict) -> str:
             lines.append(f"  piece {k}: volume {pc['volume']:g}  box {_v(pc['min'])} to {_v(pc['max'])}")
         lines.append(f"  frame origin {_v(b['frame']['origin'])} x {_v(b['frame']['x'])} z {_v(b['frame']['z'])}")
         lines.append(f"  anchors: {', '.join(b['anchors'])}")
+        if "sizes" in b:
+            lines.append("  sizes: " + ", ".join(f"{k}={v:g}" for k, v in b["sizes"].items()))
         if "faces" in b:
             lines.append(f"  faces ({len(b['faces'])}):")
             for f in b["faces"]:

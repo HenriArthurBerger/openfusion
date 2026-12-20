@@ -350,6 +350,7 @@ def _make_api():
         full = resolve(path, doc.path)
         return recorded(path, at=at, spin=spin, scale=scale, role=role, _file=full, _stamp=stamp(full))
 
+    import_file.kind = "create"
     return import_file
 
 

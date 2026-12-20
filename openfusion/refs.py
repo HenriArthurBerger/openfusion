@@ -114,10 +114,22 @@ class Handle:
     def edge(self, name: str) -> "EdgeRef":
         return EdgeRef(self, name)
 
-    def edges(self, face: str | None = None, kind: str = "all") -> "Ref":
-        if face is None:
-            return AllEdgesRef(self)
-        return FaceEdgesRef(self.face(face), kind)
+    def edges(self, face: str | None = None, kind: str = "all", *, type=None, along=None, convex=None,
+              named=None, frame="local", angle=1.0) -> "Ref":
+        """Every edge of the body, or of one face (edges("+Z"); kind 'outer' or 'inner' for its
+        outline or its holes'), narrowed by filters: type ('line', 'circle', 'curve'), along
+        ('Z', (x, y, z): straight edges that way), convex (True: outside edges, False: inside
+        corners) or named (a pattern, * and ? as wildcards). Narrow further like faces: .max("Z"), .longest(), .one()."""
+        from .selectors import edges_query
+        base = AllEdgesRef(self) if face is None else FaceEdgesRef(self.face(face), kind)
+        return edges_query(base, type=type, along=along, convex=convex, named=named, frame=frame, angle=angle)
+
+    def faces(self, type=None, facing=None, named=None, frame="local", angle=1.0) -> "FaceRef":
+        """Faces picked by what they are: type ('plane', 'cylinder'...), facing (flat faces facing
+        '+Z', 'X' either way, (x, y, z)) or named (a pattern, * and ? as wildcards); narrow further with
+        .max("Z"), .largest(), .one()... It goes wherever a face reference does."""
+        from .selectors import faces_of
+        return faces_of(self, type=type, facing=facing, named=named, frame=frame, angle=angle)
 
     def vertex(self, name: str) -> "VertexRef":
         return VertexRef(self, name)
@@ -289,7 +301,89 @@ world = _World()
 
 
 # ----------------------------------------------------------------- faces
-class FaceRef(Ref):
+class _FaceSelection:
+    """Narrowing a face reference that is several faces (a split face's pieces); see selectors.py."""
+
+    def filter(self, type=None, facing=None, named=None, frame="local", angle=1.0):
+        from .selectors import FaceQuery
+        return FaceQuery(self).filter(type=type, facing=facing, named=named, frame=frame, angle=angle)
+
+    def largest(self):
+        from .selectors import FaceQuery
+        return FaceQuery(self).largest()
+
+    def smallest(self):
+        from .selectors import FaceQuery
+        return FaceQuery(self).smallest()
+
+    def max(self, axis="Z", frame="local"):
+        from .selectors import FaceQuery
+        return FaceQuery(self).max(axis, frame)
+
+    def min(self, axis="Z", frame="local"):
+        from .selectors import FaceQuery
+        return FaceQuery(self).min(axis, frame)
+
+    def nearest(self, to):
+        from .selectors import FaceQuery
+        return FaceQuery(self).nearest(to)
+
+    def one(self):
+        from .selectors import FaceQuery
+        return FaceQuery(self).one()
+
+    def __or__(self, other):
+        from .selectors import FaceQuery
+        return FaceQuery(self) | other
+
+    def __sub__(self, other):
+        from .selectors import FaceQuery
+        return FaceQuery(self) - other
+
+
+class _EdgeSelection:
+    """Narrowing a set of edges: by type, direction, convexity, name, position or length."""
+
+    def filter(self, type=None, along=None, convex=None, named=None, frame="local", angle=1.0):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self).filter(type=type, along=along, convex=convex, named=named, frame=frame, angle=angle)
+
+    def longest(self):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self).longest()
+
+    def shortest(self):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self).shortest()
+
+    def max(self, axis="Z", frame="local"):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self).max(axis, frame)
+
+    def min(self, axis="Z", frame="local"):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self).min(axis, frame)
+
+    def nearest(self, to):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self).nearest(to)
+
+    def one(self):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self).one()
+
+    def __or__(self, other):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self) | other
+
+    def __sub__(self, other):
+        from .selectors import EdgeQuery
+        return EdgeQuery(self) - other
+
+
+class FaceRef(_FaceSelection, Ref):
+    query_ = False                      # (FaceQuery: a face picked by a rule, never a fallback)
+
     def __init__(self, handle, name, feature_hint=None):
         self.handle, self.name, self.hint = handle, name, feature_hint
 
@@ -388,7 +482,7 @@ def _design_name(body: Body, face_ref: FaceRef) -> str:
 
 
 def _fallback(ctx, face_ref: FaceRef, who: str, why: str, strict: bool) -> Frame:
-    if strict:
+    if strict or face_ref.query_:
         raise RefError(f"{who}: {why} (strict reference, no fallback)")
     body = ctx.body(face_ref.handle, allow_removed=True)
     name = _design_name(body, face_ref)
@@ -649,7 +743,7 @@ class FacePointRef(FrameRef):
 
 
 # ----------------------------------------------------------------- edges / vertices
-class EdgeRef(Ref):
+class EdgeRef(_EdgeSelection, Ref):
     def __init__(self, handle, name):
         self.handle, self.name = handle, name
 
@@ -680,7 +774,7 @@ class EdgeRef(Ref):
         return EdgeBetweenRef(FaceRef(self.handle, a), FaceRef(self.handle, b)).resolve(ctx, who=repr(self))
 
 
-class EdgeBetweenRef(Ref):
+class EdgeBetweenRef(_EdgeSelection, Ref):
     def __init__(self, a: FaceRef, b: FaceRef):
         self.a, self.b = a, b
 
@@ -701,7 +795,7 @@ class EdgeBetweenRef(Ref):
         return ba, es
 
 
-class FaceEdgesRef(Ref):
+class FaceEdgesRef(_EdgeSelection, Ref):
     def __init__(self, face_ref: FaceRef, kind="all"):
         if kind not in ("all", "outer", "inner"):
             raise ValueError("kind must be 'all', 'outer' or 'inner'")
@@ -763,7 +857,7 @@ def _island(face, others) -> bool:
     return False
 
 
-class AllEdgesRef(Ref):
+class AllEdgesRef(_EdgeSelection, Ref):
     def __init__(self, handle):
         self.handle = handle
 

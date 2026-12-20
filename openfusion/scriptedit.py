@@ -20,43 +20,48 @@ from __future__ import annotations
 import ast
 import json
 import keyword
-import inspect
 import re
 from dataclasses import dataclass, field
 
-from . import ops as _ops
 
-OPS = {
-    "box", "cylinder", "cone", "sphere", "torus", "coil", "polygon",
-    "place", "place_on_bed", "move", "rotate", "copy", "pattern_rect", "pattern_circ", "mirror", "scale",
-    "combine", "join", "cut", "intersect", "fillet", "chamfer", "extrude", "split",
-    "set_anchor", "set_role", "remove",
-    "profile", "revolve", "loft", "sweep", "shell", "draft", "sketch", "hole", "thread", "text", "plane", "axis", "import_file", "gear",
-}
-CREATES = {"box", "cylinder", "cone", "sphere", "torus", "coil", "polygon", "copy", "mirror",
-           "pattern_rect", "pattern_circ", "split", "profile", "revolve", "loft", "sweep", "sketch",
-           "text", "plane", "axis", "import_file", "gear"}
+from . import registry as _registry
+
+# every operation by name (the table is openfusion/registry.py); a script calls most by their
+# name, library shapes as shapes.<name>
+OPS = set(_registry.ops())
+CREATES = {n for n, o in _registry.ops().items() if o.creates}
+
+
+def call_op(func) -> str | None:
+    """The operation a call's function node means: `box` or `shapes.star`, or None."""
+    if isinstance(func, ast.Name):
+        o = _registry.by_call(func.id)
+    elif (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+          and func.value.id in _registry.NAMESPACES):
+        o = _registry.by_call(f"{func.value.id}.{func.attr}")
+    else:
+        return None
+    return o.name if o is not None else None
 
 
 class EditError(ValueError):
     pass
 
 
+def _op(op: str):
+    try:
+        return _registry.get(op)
+    except KeyError:
+        raise EditError(f"unknown operation '{op}'") from None
+
+
 def op_params(op: str) -> list[str]:
     """Parameter names of an operation, in positional order (without ctx)."""
-    fn = getattr(_ops, op, None)
-    if fn is None:
-        raise EditError(f"unknown operation '{op}'")
-    impl = getattr(fn, "__wrapped__", fn)
-    names = list(inspect.signature(impl).parameters)
-    return names[1:] if names and names[0] == "ctx" else names
+    return _op(op).params()
 
 
 def required_params(op: str) -> set[str]:
-    fn = getattr(_ops, op)
-    impl = getattr(fn, "__wrapped__", fn)
-    return {n for n, p in inspect.signature(impl).parameters.items()
-            if n != "ctx" and p.default is inspect.Parameter.empty}
+    return _op(op).required()
 
 
 @dataclass
@@ -148,11 +153,10 @@ class Script:
         elif (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
               and isinstance(node.value, ast.Call)):
             call, target = node.value, node.targets[0].id
-        if call is None or not isinstance(call.func, ast.Name):
+        if call is None:
             return st
-        fname = call.func.id
-        nested = [n for n in ast.walk(call) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                  and n.func.id in OPS and n is not call]
+        fname = call.func.id if isinstance(call.func, ast.Name) else None
+        nested = [n for n in ast.walk(call) if isinstance(n, ast.Call) and n is not call and call_op(n.func)]
         if fname == "params" and not nested:
             st.kind = "params"
             st.name = target
@@ -169,10 +173,11 @@ class Script:
                 st.args = self._args(call, None)
                 st.call_end = self.span(call)[1] - 1
             return st
-        if fname not in OPS or nested:
+        op = call_op(call.func)
+        if op is None or nested:
             return st
-        st.kind, st.name, st.op = "feature", target, fname
-        st.args = self._args(call, op_params(fname))
+        st.kind, st.name, st.op = "feature", target, op
+        st.args = self._args(call, op_params(op))
         st.call_end = self.span(call)[1] - 1
         st.refs = {n.id for n in ast.walk(call) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
         st.strs = tuple(n.value for n in ast.walk(call) if isinstance(n, ast.Constant) and isinstance(n.value, str))
@@ -235,7 +240,7 @@ def auto_names(script: Script) -> list[str]:
 
 # Steps that make a new solid body get body1, body2... (a box rarely stays a box for long);
 # everything else is named after its operation (fillet1, pattern1, profile1...).
-NEW_BODY = {"box", "cylinder", "cone", "sphere", "torus", "coil", "polygon", "copy", "mirror", "split", "import_file", "gear"}
+NEW_BODY = {n for n, o in _registry.ops().items() if o.new_body}
 
 
 def default_base(op: str, args: dict | None = None) -> str:
@@ -260,7 +265,7 @@ def new_name(script: Script, op: str) -> str:
 def _reserved():
     import builtins
     return set(dir(builtins)) | {"P", "mm", "cm", "m", "inch", "deg", "rad", "world", "edge_between",
-                                  "params"} | OPS
+                                  "params", "shapes"} | set(_registry.top_level())
 
 
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -290,7 +295,7 @@ def render_call(op: str, args: dict) -> str:
     """op(k=v, ...) in the operation's parameter order. Values are source text."""
     order = op_params(op)
     keys = [k for k in order if k in args] + [k for k in args if k not in order]
-    return f"{op}(" + ", ".join(f"{k}={args[k]}" for k in keys) + ")"
+    return f"{_op(op).call}(" + ", ".join(f"{k}={args[k]}" for k in keys) + ")"
 
 
 def insert_feature(text: str, op: str, args: dict, name: str | None = None, after: str | None = None) -> tuple[str, str]:

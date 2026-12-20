@@ -81,7 +81,8 @@ TOOLS = [
     {"name": "openfusion_guide",
      "description": "How to model in OpenFusion: the workflow, script basics, anchors, names, components and "
                     "robust booleans. Call it once before writing a script. topic= gives a reference page "
-                    "(naming, operations, big-models...) or an example script (frigate, battleship...).",
+                    "(naming, operations, api: every call with its parameters, big-models...) or an example "
+                    "script (frigate, battleship...).",
      "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}},
     {"name": "openfusion_build",
      "description": "Build an .ofs script and report every error (X) and warning (!) with the summary. Pass "

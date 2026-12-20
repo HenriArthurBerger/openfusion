@@ -11,7 +11,7 @@ import subprocess
 import pytest
 
 import openfusion
-from openfusion import refs, scriptedit
+from openfusion import refs, registry, scriptedit
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TESTS = "\n".join(p.read_text() for p in (ROOT / "tests").glob("test_*.py") if p.name != "test_completeness.py")
@@ -23,7 +23,7 @@ def used(name, text=TESTS):
 
 
 def test_every_public_name_is_exercised():
-    missing = [n for n in openfusion.__all__ if n not in ("P", "mm", "cm", "m", "inch", "deg", "rad", "world")
+    missing = [n for n in openfusion.__all__ if n not in ("P", "mm", "cm", "m", "inch", "deg", "rad", "world", "shapes")
                and not used(n)]
     assert not missing, f"no test calls {missing}"
     for unit in ("mm", "cm", "inch", "deg"):
@@ -32,9 +32,9 @@ def test_every_public_name_is_exercised():
 
 def test_every_operation_is_exercised_and_documented():
     for op in sorted(scriptedit.OPS):
-        assert used(op), f"no test calls {op}()"
-        fn = getattr(openfusion, op)
-        assert (getattr(fn, "__wrapped__", fn).__doc__ or "").strip(), f"{op} has no docstring"
+        o = registry.get(op)
+        assert used(o.call), f"no test calls {o.call}()"
+        assert o.doc(), f"{op} has no docstring"
         assert scriptedit.op_params(op), op
 
 
@@ -107,6 +107,8 @@ def test_gui_tools_match_the_engine():
             keys = {f["key"] for f in t["fields"]}
             missing = scriptedit.required_params(t["ops"][0]) - keys
             assert not missing, f"tool {tid}: no field for required {missing}"
-    # every operation can be made from the toolbar
+    # every operation the table says has a toolbar tool has one, and only those
     # (join/cut/intersect cover combine; delete in the timeline covers remove)
-    assert scriptedit.OPS - covered <= {"place_on_bed", "set_anchor", "set_role", "remove", "combine"}, scriptedit.OPS - covered
+    toolbar = {n for n, o in registry.ops().items() if o.toolbar}
+    assert toolbar - covered == set(), toolbar - covered
+    assert covered - toolbar == set(), covered - toolbar

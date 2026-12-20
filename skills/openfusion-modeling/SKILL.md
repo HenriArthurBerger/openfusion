@@ -14,7 +14,10 @@ inspect the names it produced, check it, then write the next stage.** Never gues
 or point name: read it from `openfusion inspect`.
 
 Further pages (read them when the task needs them):
-- `references/operations.md`: every primitive and operation, their faces and anchors, sketches.
+- `references/operations.md`: every primitive and operation, their faces and anchors, sketches,
+  the shape library, checks and queries.
+- `references/api.md`: every call with all its parameters, defaults and docs (generated from
+  the engine, so always current). Look a call up here before guessing an argument.
 - `references/naming.md`: the exact naming rules for faces, split pieces, edges and points.
 - `references/big-models.md`: components, mirroring sides, assembly order, gothic and greeble
   detail, checking a 500-step model. **Read it before any model with more than one part.**
@@ -110,6 +113,20 @@ Main calls (all of them, with faces and anchors, in `references/operations.md`):
 `mirror(body, plane="XZ")`, `move(...)`, `rotate(body, angle, about=)`, `scale(body, f)`,
 `place(src, onto=)`, `component(fn, ..., at=, spin=, name=)`, `place_on_bed(body)`.
 
+Ready-made shapes, sized by one main dimension (the rest has sensible defaults you can
+override): `shapes.star(d=)`, `shapes.slot(length=)`, `shapes.rounded_rect(length=)`,
+`shapes.keyhole(d=)`, `shapes.cross(size=)`, `shapes.angle(leg=)`, `shapes.channel(width=)`,
+`shapes.i_beam(height=)`, `shapes.tube(d=)`, `shapes.capsule(d=)`, `shapes.dome(d=)`,
+`shapes.bottle(h=)`, `shapes.pyramid(base=)`, `shapes.wedge(length=)`. Each sits centred on
+`at=`, grows up its Z (`h=-3` grows into a face, to cut) and names its faces and anchors (in
+its entry in `references/api.md`). Prefer one of these to building the same thing by hand.
+
+Faces and edges can be **picked by rule** instead of by name, which needs no `inspect` first
+and keeps working when the model changes: `case.faces(facing="+Z").max("Z")` (the highest
+upward faces), `case.edges(along="Z")` (every vertical edge), `case.edges(convex=False)`
+(inside corners), `plate.faces(type="cylinder").largest()`, combined with `|` and `-`.
+A query goes wherever a face or edge reference does; add `.one()` where you mean exactly one.
+
 ## Placing things: anchors
 
 An anchor is a frame (origin, X, Y, Z); Z points out of the face or along the build direction.
@@ -192,17 +209,22 @@ The kernel fails where surfaces **exactly coincide or just touch**. Design that 
 - After each stage, `inspect` should say `valid`, one piece. "BROKEN SOLID" or a warning on a
   step: fix it before going on.
 
-## Checking fits with a probe file
+## Say what the part must be: checks
+
+A model can build cleanly and still be wrong. Put the spec in the script as check steps; a
+check changes nothing and fails the build (an X in the report) when the model doesn't match,
+saying what it measured and where:
 
 ```python
-# probe.ofs = part.ofs + these lines; never left in the real part
-probe_lid = copy(lid)
-place(probe_lid.anchor("+Z"), onto=case.anchor("+Z"))
-clash = intersect(probe_lid, tools=[case], keep_tools=True)
+expect(case, solids=1, size=(80, 50, 30), fits_in=(250, 210, 220))
+clearance(lid, case, min=0.2)          # a fit; max= too for a range
+no_interference([gear_a, gear_b, axle])
+min_wall(case, 1.2)                    # nothing thinner than 3 nozzle widths
+max_overhang(part, 45)                 # after place_on_bed: what would need support
 ```
 
-`clash` failing with "intersect produced no solid" means **no interference**. If it builds,
-`inspect probe.ofs --body probe_lid` gives the clash volume and box.
+Write them as soon as the spec gives a number, and keep them in the part: they catch the
+change that breaks it later. `warn=True` makes a check a warning instead.
 
 ## Checking without seeing images
 
@@ -217,11 +239,11 @@ If you can't look at images (or to be sure), check with numbers. They are more e
 - **Holes and cuts happened:** the volume went down by about what you removed; the tool's faces
   appear in the target's face list (`case` has `cavity.-Z`).
 - **Joins happened:** the part's faces appear in the target's list (`hull` has `main/collar.side`).
-- **Fits:** probe files.
+- **Fits:** `clearance` and `no_interference` checks.
 
 ## Before you hand it over
 
-- `build --quiet`: no errors, no unexplained warnings.
+- `build --quiet`: no errors, no unexplained warnings; checks for the spec's numbers pass.
 - Every body you keep is one sound solid of the right size; no leftover bodies.
 - Renders from iso, top and front (iso_below for undersides) look right, or the numeric checks
   above pass.

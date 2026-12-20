@@ -43,6 +43,47 @@ A negative height (`height`, `h`, `pitch`) builds the other way. All primitives 
 | `place_on_bed(body, face="-Z")` | Print orientation: that face down at the origin. Do it last |
 | `import_file("part.step", at=, scale=)` | STEP comes in exact; STL/3MF become solids with flat faces merged |
 
+## Shape library
+
+`shapes.<name>(main size, ...)`: ready-made shapes, the other sizes worked out from the main
+one unless given. All take `at=`, `spin=`, `role=`; a negative `h` grows into the face under
+them. Faces, anchors and every parameter are in `api.md` under "Shape library".
+
+| Group | Shapes |
+|---|---|
+| Outlines (extruded) | `star(d)`, `slot(length)`, `rounded_rect(length)`, `keyhole(d)`, `cross(size)` |
+| Sections (extruded along Z) | `angle(leg)`, `channel(width)`, `i_beam(height)`, `tube(d)` |
+| Revolved | `capsule(d)`, `dome(d)`, `bottle(h)` |
+| Tapered | `pyramid(base, sides=4, top=0)`, `wedge(length)` |
+
+## Picking faces and edges by rule
+
+| Call | Picks |
+|---|---|
+| `b.faces(type=, facing=, named=)` | faces by surface type (`"plane"`, `"cylinder"`...), flat faces facing a direction (`"+Z"`, `"Z"` either way, `(x, y, z)`), or a name pattern (`"fillet1(*"`) |
+| `b.edges(type=, along=, convex=, named=)` | edges by type (`"line"`, `"circle"`, `"curve"`), straight ones along a direction, outside (`convex=True`) or inside corners (`False`), or a name pattern; `b.edges("+Z", along="X")` on one face |
+| `.max("Z")`, `.min("Z")` | those furthest along / least far along an axis |
+| `.largest()`, `.smallest()` / `.longest()`, `.shortest()` | by area / by length (ties: all of them) |
+| `.nearest(anchor)` | those closest to a point |
+| `.one()` | exactly one, or the step fails listing what there is |
+| `a \| b`, `a - b` | together / without |
+
+Directions are the body's own unless `frame="world"`; `angle=` is the tolerance (degrees,
+default 1). Queries are resolved when the step runs, so they follow parameter changes, and a
+query that finds nothing is an error naming what the body has.
+
+## Checks
+
+| Call | Fails when |
+|---|---|
+| `expect(body, solids=1, size=(x, y, z), fits_in=(x, y, z), volume=, area=, tol=0.05)` | the body isn't that (None skips a value; volume and area are a number ±1% or (low, high)) |
+| `clearance(a, b, min=0.0, max=None)` | the gap between a and b is out of range, or they overlap |
+| `no_interference([a, b, ...], tol=0.001)` | two of them share material |
+| `min_wall(body, thickness, allow=0.5)` | a wall is thinner (names the faces and the thinnest spot) |
+| `max_overhang(body, angle=45, max_area=1.0)` | surfaces lean out more than `angle` from vertical (as the body sits) |
+
+All take `warn=True` to warn instead. A passing check reports what it measured.
+
 ## Sketches
 
 ```python
